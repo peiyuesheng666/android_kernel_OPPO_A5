@@ -1,0 +1,3 @@
+
+source "drivers/input/touchscreen/oppo_a5_touchscreen/Focal/FT8006/Kconfig"
+

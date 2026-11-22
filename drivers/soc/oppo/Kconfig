@@ -1,0 +1,13 @@
+menu "OPPO specific options"
+
+config OPPO_DEVICE_INFO
+	bool "OPPO device info driver"
+	default y if MACH_OPPO
+	help
+	  Say Y to enable OPPO device info driver
+
+endmenu
+
+config MACH_OPPO_A5
+	bool "OPPO A5 PBAM00 (18031) experimental support"
+	depends on MACH_OPPO && ARCH_SDM450
