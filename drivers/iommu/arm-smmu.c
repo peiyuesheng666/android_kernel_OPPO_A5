@@ -3498,6 +3498,31 @@ static int arm_smmu_setup_default_domain(struct device *dev,
 		dev_notice(dev, "A5BOOTCRUMB: using stock secure display VMID %u\n",
 			   val);
 	}
+	/*
+	 * A.35 assigned the Venus secure VMID before arm_iommu_attach_device.
+	 * The 4.19 default DMA domain attaches before the video driver's probe,
+	 * so restore that ownership here while handling this board's old DT.
+	 */
+	if (ret && !of_find_property(np, "qcom,iommu-vmid", NULL) &&
+	    arm_smmu_a5_pbam00() &&
+	    of_device_is_compatible(np, "qcom,msm-vidc,context-bank") &&
+	    of_property_read_bool(np, "qcom,secure-context-bank")) {
+		ret = of_property_read_string(np, "label", &str);
+		if (ret)
+			return ret;
+		if (!strcasecmp(str, "venus_sec_bitstream"))
+			val = VMID_CP_BITSTREAM;
+		else if (!strcasecmp(str, "venus_sec_pixel"))
+			val = VMID_CP_PIXEL;
+		else if (!strcasecmp(str, "venus_sec_non_pixel"))
+			val = VMID_CP_NON_PIXEL;
+		else {
+			dev_err(dev, "Unknown A5 secure video context %s\n", str);
+			return -EINVAL;
+		}
+		dev_info(dev, "A5 video context %s uses stock secure VMID %u\n",
+			 str, val);
+	}
 	if (!ret) {
 		__arm_smmu_domain_set_attr(
 			domain, DOMAIN_ATTR_SECURE_VMID, &val);
