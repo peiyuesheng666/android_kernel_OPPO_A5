@@ -36,3 +36,6 @@ obj-$(CONFIG_VCC)		+= vcc.o
 
 obj-y += ipwireless/
 obj-$(CONFIG_OKL4_VTTY)		+= okl4_vtty.o
+
+# PBAM00 A.35 Bluetooth endpoints; driver checks board 18031.
+obj-$(CONFIG_MSM_SMD_PKT) += pbam00_smd_tty.o

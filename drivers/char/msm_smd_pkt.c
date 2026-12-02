@@ -75,8 +75,6 @@ struct smd_pkt_dev {
 	const char *dev_name;
 	const char *ch_name;
 	const char *edge;
-	bool pbam00_bt;
-	bool discard_partial_rx;
 	int open_tout;
 	struct sk_buff *rskb;
 	unsigned char *rdata;
@@ -307,30 +305,6 @@ static long smd_pkt_ioctl(struct file *file, unsigned int cmd,
 	}
 
 	switch (cmd) {
-	case TCFLSH:
-		if (!smd_pkt_devp->pbam00_bt) {
-			ret = -ENOIOCTLCMD;
-			break;
-		}
-		if (arg != TCIFLUSH && arg != TCOFLUSH && arg != TCIOFLUSH) {
-			ret = -EINVAL;
-			break;
-		}
-		if (arg != TCOFLUSH) {
-			spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
-			skb_queue_purge(&smd_pkt_devp->queue);
-			/* A read may already be copying its current fragment. Defer
-			 * freeing that skb to the next read, before another byte can
-			 * be consumed. This avoids racing copy_to_user().
-			 */
-			smd_pkt_devp->discard_partial_rx = true;
-			spin_unlock_irqrestore(&smd_pkt_devp->queue_lock, flags);
-		}
-		/* Writes submit synchronously through rpmsg_send under lock;
-		 * there is no local pending TX queue to discard.
-		 */
-		ret = 0;
-		break;
 	case TIOCMGET:
 		resetsigs = 0;
 		spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
@@ -408,14 +382,6 @@ ssize_t smd_pkt_read(struct file *file,
 			smd_pkt_devp->rdata_len, count);
 
 	spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
-
-	if (smd_pkt_devp->discard_partial_rx) {
-		kfree_skb(smd_pkt_devp->rskb);
-		smd_pkt_devp->rskb = NULL;
-		smd_pkt_devp->rdata = NULL;
-		smd_pkt_devp->rdata_len = 0;
-		smd_pkt_devp->discard_partial_rx = false;
-	}
 
 	/* Wait for data in the queue */
 	if (skb_queue_empty(&smd_pkt_devp->queue) && !smd_pkt_devp->rskb) {
@@ -751,43 +717,12 @@ static bool smd_pkt_is_pbam00(void)
 					 &project) && project == 18031;
 }
 
-static bool smd_pkt_is_pbam00_bt(struct device_node *np)
-{
-	const char *name, *remote;
-	int alias;
-
-	if (!smd_pkt_is_pbam00() ||
-	    of_property_read_string(np, "qcom,smdtty-port-name", &name) ||
-	    of_property_read_string(np, "qcom,smdtty-remote", &remote) ||
-	    strcmp(remote, "wcnss"))
-		return false;
-	alias = of_alias_get_id(np, "smd");
-	return (!strcmp(name, "APPS_RIVA_BT_CMD") && alias == 3) ||
-	       (!strcmp(name, "APPS_RIVA_BT_ACL") && alias == 2);
-}
-
 static int smd_pkt_parse_devicetree(struct device_node *np,
 					struct smd_pkt_dev *smd_pkt_devp)
 {
 	char *key;
 	int ret;
 
-	if (smd_pkt_is_pbam00_bt(np)) {
-		ret = of_property_read_string(np, "qcom,smdtty-remote",
-					      &smd_pkt_devp->edge);
-		if (ret)
-			return ret;
-		ret = of_property_read_string(np, "qcom,smdtty-port-name",
-					      &smd_pkt_devp->ch_name);
-		if (ret)
-			return ret;
-		smd_pkt_devp->dev_name = of_alias_get_id(np, "smd") == 3 ?
-			"smd3" : "smd2";
-		/* The Bluetooth MCT reader consumes header and payload separately. */
-		smd_pkt_devp->fragmented_read = true;
-		smd_pkt_devp->pbam00_bt = true;
-		return 0;
-	}
 
 	key = smd_pkt_is_pbam00() &&
 		!of_find_property(np, "qcom,smdpkt-edge", NULL) ?
@@ -980,21 +915,15 @@ static void smd_pkt_deinit(void)
 static int msm_smd_pkt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct device_node *cn, *legacy_tty = NULL;
+	struct device_node *cn;
 	int ret;
 
-	if (smd_pkt_is_pbam00())
-		legacy_tty = of_find_node_by_path("/soc/qcom,smdtty");
 	num_smd_pkt_devs = of_get_child_count(dev->of_node);
-	for_each_child_of_node(legacy_tty, cn)
-		if (smd_pkt_is_pbam00_bt(cn))
-			num_smd_pkt_devs++;
 	ret = alloc_chrdev_region(&smd_pkt_major, 0, num_smd_pkt_devs,
 					"smdpkt");
 
 	if (ret < 0) {
 		SMD_PKT_ERR("alloc_chrdev_region failed ret:%d\n", ret);
-		of_node_put(legacy_tty);
 		return ret;
 	}
 
@@ -1007,18 +936,12 @@ static int msm_smd_pkt_probe(struct platform_device *pdev)
 
 	for_each_child_of_node(dev->of_node, cn)
 		smd_pkt_create_device(dev, cn);
-	for_each_child_of_node(legacy_tty, cn)
-		if (smd_pkt_is_pbam00_bt(cn)) {
-			ret = smd_pkt_create_device(dev, cn);
-			dev_info(dev, "PBAM00 BT channel %pOF: %d\n", cn, ret);
-		}
-	of_node_put(legacy_tty);
+
 
 		SMD_PKT_INFO("smd Packet Port Driver Initialized\n");
 		return 0;
 
 error_deinit:
-	of_node_put(legacy_tty);
 	smd_pkt_deinit();
 	return ret;
 }
