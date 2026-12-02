@@ -5104,6 +5104,7 @@ skip_taps:
 			goto out;
 	}
 #endif
+	skb_reset_redirect(skb);
 	skb_reset_tc(skb);
 skip_classify:
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
