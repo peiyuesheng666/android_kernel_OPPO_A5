@@ -30,6 +30,7 @@
 #include "mdss_dsi_phy.h"
 #include "mdss_dba_utils.h"
 #include "mdss_livedisplay.h"
+#include "mdss_oppo_a5_gesture.h"
 
 #define CMDLINE_DSI_CTL_NUM_STRING_LEN 2
 
@@ -464,6 +465,13 @@ int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
         ret = 0;
     }
 
+    if (mdss_oppo_a5_gesture_active()) {
+        ctrl_pdata->pbam00_gesture_power_held = true;
+        pr_info("pbam00: retain incell gesture supplies and reset\n");
+        return 0;
+    }
+    ctrl_pdata->pbam00_gesture_power_held = false;
+
     usleep_range(1000, 1000);
 
     if (mdss_dsi_pinctrl_set_state(ctrl_pdata, false))
@@ -538,7 +546,11 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
         is_vince = true;
 #endif
 
-    if (!is_vince || !vspn_power_state) {
+    if (mdss_oppo_a5_panel() && ctrl_pdata->pbam00_gesture_power_held) {
+        /* Retained regulators already own their enable references. */
+        ctrl_pdata->pbam00_gesture_power_held = false;
+        pr_info("pbam00: resume retained incell supplies\n");
+    } else if (!is_vince || !vspn_power_state) {
         ret = msm_mdss_enable_vreg(
             ctrl_pdata->panel_power_data.vreg_config,
             ctrl_pdata->panel_power_data.num_vreg, 1);

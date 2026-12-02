@@ -25,6 +25,7 @@
 #include "mdss_dba_utils.h"
 #include "mdss_debug.h"
 #include "mdss_livedisplay.h"
+#include "mdss_oppo_a5_gesture.h"
 
 #define DT_CMD_HDR 6
 #define DEFAULT_MDP_TRANSFER_TIME 14000
@@ -534,6 +535,17 @@ int mdss_dsi_panel_reset(struct mdss_panel_data *pdata, int enable)
             pr_debug("%s: Reset panel done\n", __func__);
         }
     } else {
+        /* A.35 leaves the incell controller alive to detect black gestures. */
+        if (mdss_oppo_a5_gesture_active()) {
+            if (gpio_is_valid(ctrl_pdata->avdd_en_gpio))
+                gpio_free(ctrl_pdata->avdd_en_gpio);
+            if (gpio_is_valid(ctrl_pdata->disp_en_gpio))
+                gpio_free(ctrl_pdata->disp_en_gpio);
+            gpio_free(ctrl_pdata->rst_gpio);
+            if (gpio_is_valid(ctrl_pdata->lcd_mode_sel_gpio))
+                gpio_free(ctrl_pdata->lcd_mode_sel_gpio);
+            return 0;
+        }
         if (gpio_is_valid(ctrl_pdata->avdd_en_gpio)) {
             if (ctrl_pdata->avdd_en_gpio_invert)
                 gpio_set_value((ctrl_pdata->avdd_en_gpio), 1);
@@ -1089,8 +1101,14 @@ static int mdss_dsi_panel_off(struct mdss_panel_data *pdata)
 			goto end;
 	}
 
-	if (ctrl->off_cmds.cmd_cnt)
+	if (mdss_oppo_a5_gesture_active() &&
+	    ctrl->pbam00_off_gesture_cmds.cmd_cnt) {
+		pr_info("pbam00: send incell gesture-off commands\n");
+		mdss_dsi_panel_cmds_send(ctrl, &ctrl->pbam00_off_gesture_cmds,
+			CMD_REQ_COMMIT);
+	} else if (ctrl->off_cmds.cmd_cnt) {
 		mdss_dsi_panel_cmds_send(ctrl, &ctrl->off_cmds, CMD_REQ_COMMIT);
+	}
 
 	if (ctrl->ds_registered && pinfo->is_pluggable) {
 		mdss_dba_utils_video_off(pinfo->dba_data);
@@ -3095,6 +3113,10 @@ static int mdss_panel_parse_dt(struct device_node *np,
 
 	mdss_dsi_parse_dcs_cmds(np, &ctrl_pdata->off_cmds,
 		"qcom,mdss-dsi-off-command", "qcom,mdss-dsi-off-command-state");
+	if (mdss_oppo_a5_panel())
+		mdss_dsi_parse_dcs_cmds(np, &ctrl_pdata->pbam00_off_gesture_cmds,
+			"qcom,mdss-dsi-off-gesture-command",
+			"qcom,mdss-dsi-off-command-state");
 
 	rc = of_property_read_u32(np, "qcom,adjust-timer-wakeup-ms", &tmp);
 	pinfo->adjust_timer_delay_ms = (!rc ? tmp : 0);
