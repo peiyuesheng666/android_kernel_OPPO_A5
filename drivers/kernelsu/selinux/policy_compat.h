@@ -8,6 +8,7 @@
 #include "security.h"
 #include "ss/services.h"
 #ifdef KSU_SELINUX_LEGACY_SS
+#define symtab_search(s, name) hashtab_search((s)->table, name)
 /* Nova-owned transaction/view. This never overlays the kernel's selinux_ss. */
 struct selinux_policy {
     struct policydb policydb;

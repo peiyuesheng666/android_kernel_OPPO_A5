@@ -12,7 +12,12 @@
 
 #include "../sys.h"
 
+#if __has_include(<linux/mount.h>)
 #include <linux/mount.h>
+#else
+/* Before mount.h became UAPI, the same mount flags live in fs.h. */
+#include <linux/fs.h>
+#endif
 
 /*
  * int mount(const char *source, const char *target,
