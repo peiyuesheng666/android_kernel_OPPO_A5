@@ -524,7 +524,15 @@ re_probe:
 	dev->driver = drv;
 
 	/* If using pinctrl, bind pins now before probing */
+	if (strstr(dev_name(dev), "sps-dma")) {
+		dev_notice(dev, "A5BOOTTRACE: dd before pinctrl_bind_pins\n");
+		kmsg_dump(KMSG_DUMP_OOPS);
+	}
 	ret = pinctrl_bind_pins(dev);
+	if (strstr(dev_name(dev), "sps-dma")) {
+		dev_notice(dev, "A5BOOTTRACE: dd pinctrl_bind_pins returned %d\n", ret);
+		kmsg_dump(KMSG_DUMP_OOPS);
+	}
 	if (ret)
 		goto pinctrl_bind_failed;
 
@@ -533,11 +541,19 @@ re_probe:
 		dev_notice(dev, "A5BOOTCRUMB: secure MDSS before dma_configure\n");
 		kmsg_dump(KMSG_DUMP_OOPS);
 	}
+	if (strstr(dev_name(dev), "sps-dma")) {
+		dev_notice(dev, "A5BOOTTRACE: dd before dma_configure\n");
+		kmsg_dump(KMSG_DUMP_OOPS);
+	}
 #endif
 	ret = dma_configure(dev);
 #ifdef CONFIG_MACH_OPPO_A5
 	if (strstr(dev_name(dev), "smmu_mdp_sec_cb")) {
 		dev_notice(dev, "A5BOOTCRUMB: secure MDSS dma_configure returned %d\n", ret);
+		kmsg_dump(KMSG_DUMP_OOPS);
+	}
+	if (strstr(dev_name(dev), "sps-dma")) {
+		dev_notice(dev, "A5BOOTTRACE: dd dma_configure returned %d\n", ret);
 		kmsg_dump(KMSG_DUMP_OOPS);
 	}
 #endif
@@ -601,7 +617,7 @@ re_probe:
 	if (strstr(dev_name(dev), "smmu_mdp_unsec_cb")) {
 		dev_notice(dev, "A5BOOTCRUMB: device core completed driver binding\n");
 		kmsg_dump(KMSG_DUMP_OOPS);
-		atomic_set(&a5_probe_trace_budget, 8);
+		atomic_set(&a5_probe_trace_budget, 64);
 	}
 #endif
 	ret = 1;
