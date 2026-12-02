@@ -227,10 +227,19 @@ static struct dsi_cmd_desc backlight_cmd = {
 	led_pwm1
 };
 
+/* A.35 panel command: 0x51 followed by the high and low brightness bytes. */
+static char pbam00_bl_payload[] = { 0x51, 0x00, 0x00 };
+static struct dsi_cmd_desc pbam00_bl_cmd = {
+	{ DTYPE_DCS_LWRITE, 1, 0, 0, 1, sizeof(pbam00_bl_payload) },
+	pbam00_bl_payload
+};
+
 static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 {
 	struct dcs_cmd_req cmdreq;
 	struct mdss_panel_info *pinfo;
+	u32 project;
+	bool pbam00;
 
 	pinfo = &(ctrl->panel_data.panel_info);
 	if (pinfo->dcs_cmd_by_left) {
@@ -240,10 +249,21 @@ static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 
 	pr_debug("%s: level=%d\n", __func__, level);
 
-	led_pwm1[1] = (unsigned char)level;
+	pbam00 = of_machine_is_compatible("qcom,qrd") &&
+		!of_property_read_u32_index(of_root, "qcom,board-id", 2, &project) &&
+		project == 18031;
+	if (pbam00) {
+		level = clamp(level, 0, 2047);
+		if (level && level < 20)
+			level = 20;
+		pbam00_bl_payload[1] = (level >> 8) & 0x07;
+		pbam00_bl_payload[2] = level & 0xff;
+	} else {
+		led_pwm1[1] = (unsigned char)level;
+	}
 
 	memset(&cmdreq, 0, sizeof(cmdreq));
-	cmdreq.cmds = &backlight_cmd;
+	cmdreq.cmds = pbam00 ? &pbam00_bl_cmd : &backlight_cmd;
 	cmdreq.cmds_cnt = 1;
 	cmdreq.flags = CMD_REQ_COMMIT | CMD_CLK_CTRL;
 	cmdreq.rlen = 0;
