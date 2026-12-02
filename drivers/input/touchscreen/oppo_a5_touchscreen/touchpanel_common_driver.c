@@ -4635,6 +4635,20 @@ static int fb_notifier_callback(struct notifier_block *self, unsigned long event
 
                 if (ts->tp_suspend_order == TP_LCD_SUSPEND) {
                     tp_suspend(ts->dev);
+                    /*
+                     * PBAM00 incell panels lose touch power with the LCD.
+                     * A level-low IRQ must not keep reading the dead I2C bus
+                     * until the next system suspend (USB can prevent that).
+                     * Keep gesture/fingerprint wake paths live. tp_resume()
+                     * frees this IRQ; speedup_resume() requests it again only
+                     * after the controller has been reset and restored.
+                     * Wait outside ts->mutex so a running IRQ can finish.
+                     */
+                    if (ts->is_suspended && ts->is_incell_panel &&
+                        !ts->gesture_enable &&
+                        !ts->fingerprint_underscreen_support &&
+                        ts->int_mode == BANNABLE)
+                        disable_irq(ts->irq);
                 } else if (ts->tp_suspend_order == LCD_TP_SUSPEND) {
                     if (!ts->gesture_enable && ts->is_incell_panel) {
                         disable_irq_nosync(ts->irq);
