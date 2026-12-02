@@ -4215,11 +4215,6 @@ enum bpf_func_id {
 
 /* All flags used by eBPF helper functions, placed here. */
 
-/* Flags for BPF_FUNC_bprm_opts_set helper. */
-enum {
-	BPF_F_BPRM_SECUREEXEC	= (1ULL << 0),
-};
-
 /* BPF_FUNC_skb_store_bytes flags. */
 enum {
 	BPF_F_RECOMPUTE_CSUM		= (1ULL << 0),
