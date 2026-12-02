@@ -12,6 +12,7 @@
 
 #include "ion.h"
 #include "ion_system_secure_heap.h"
+#include "ion_secure_util.h"
 
 #ifdef CONFIG_ION_LEGACY
 #include "ion_legacy.h"
@@ -30,33 +31,58 @@ int ion_flush_buffer_fd(int fd, enum dma_data_direction dir)
 	struct ion_buffer *buffer;
 	struct scatterlist *sg;
 	struct device *dev;
-	int i;
+	int i, ret = 0;
 
+	if (dir != DMA_TO_DEVICE && dir != DMA_FROM_DEVICE &&
+	    dir != DMA_BIDIRECTIONAL)
+		return -EINVAL;
 	dmabuf = dma_buf_get(fd);
 	if (IS_ERR(dmabuf))
 		return PTR_ERR(dmabuf);
 
 	buffer = dmabuf->priv;
-	if (!buffer || !buffer->sg_table) {
-		dma_buf_put(dmabuf);
-		return -EINVAL;
+	if (!buffer || !buffer->sg_table || !buffer->heap) {
+		ret = -EINVAL;
+		goto out;
 	}
+	if (!hlos_accessible_buffer(buffer)) {
+		ret = -EPERM;
+		goto out;
+	}
+	if (!ion_buffer_cached(buffer))
+		goto out;
 
-	dev = buffer->dev->dev.this_device;
+	/*
+	 * The misc /dev/ion device has no DMA setup: its sync ops are dummy
+	 * functions on arm64. Heap devices are configured by of_dma_configure.
+	 * Use the real heap DMA device and a temporary mapped scatterlist;
+	 * buffer->sg_table has no DMA addresses with FORCE_DMA_SYNC disabled.
+	 * Never overwrite an attachment's mapping or fabricate DMA addresses.
+	 */
+	dev = buffer->heap->priv;
+	if (!dev) {
+		ret = -ENODEV;
+		goto out;
+	}
+	mutex_lock(&buffer->lock);
+	for_each_sg(buffer->sg_table->sgl, sg, buffer->sg_table->orig_nents, i) {
+		struct scatterlist sync;
 
-	for_each_sg(buffer->sg_table->sgl, sg, buffer->sg_table->nents, i) {
-		if (dir == DMA_TO_DEVICE)
-			dma_sync_sg_for_device(dev, sg, 1, dir);
-		else if (dir == DMA_FROM_DEVICE)
-			dma_sync_sg_for_cpu(dev, sg, 1, dir);
-		else {
-			dma_sync_sg_for_cpu(dev, sg, 1, dir);
-			dma_sync_sg_for_device(dev, sg, 1, dir);
+		sg_init_table(&sync, 1);
+		sg_set_page(&sync, sg_page(sg), sg->length, sg->offset);
+		/* map cleans CPU writes; unmap invalidates after device writes.
+		 * For CLEAN_INV this ordering preserves dirty CPU cache lines.
+		 */
+		if (!dma_map_sg(dev, &sync, 1, dir)) {
+			ret = -EIO;
+			break;
 		}
+		dma_unmap_sg(dev, &sync, 1, dir);
 	}
-
+	mutex_unlock(&buffer->lock);
+out:
 	dma_buf_put(dmabuf);
-	return 0;
+	return ret;
 }
 
 #ifdef CONFIG_ION_LEGACY
