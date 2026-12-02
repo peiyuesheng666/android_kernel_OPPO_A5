@@ -23,6 +23,7 @@
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/dma-mapping.h>
+#include <linux/kmsg_dump.h>
 #include <linux/scatterlist.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
@@ -112,6 +113,13 @@ struct qbam_channel {
 #define DMA_TO_QBAM_CHAN(dma_chan) \
 			container_of(dma_chan, struct qbam_channel, chan)
 #define qbam_err(qbam_dev, fmt ...) dev_err(qbam_dev->dma_dev.dev, fmt)
+
+static void qbam_boot_trace(struct platform_device *pdev, const char *stage,
+			    int ret)
+{
+	dev_notice(&pdev->dev, "A5BOOTTRACE: qbam %s returned %d\n", stage, ret);
+	kmsg_dump(KMSG_DUMP_OOPS);
+}
 
 /*  qbam_disconnect_chan - disconnect a channel */
 static int qbam_disconnect_chan(struct qbam_channel *qbam_chan)
@@ -608,16 +616,19 @@ static int qbam_probe(struct platform_device *pdev)
 
 	qbam_dev->dma_dev.dev = &pdev->dev;
 	platform_set_drvdata(pdev, qbam_dev);
+	qbam_boot_trace(pdev, "entry", 0);
 
 	qbam_dev->mem_resource = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!qbam_dev->mem_resource) {
 		qbam_err(qbam_dev, "missing 'reg' DT entry");
+		qbam_boot_trace(pdev, "missing-reg", -ENODEV);
 		return -ENODEV;
 	}
 
 	qbam_dev->irq = platform_get_irq(pdev, 0);
 	if (qbam_dev->irq < 0) {
 		qbam_err(qbam_dev, "missing DT IRQ resource entry");
+		qbam_boot_trace(pdev, "missing-irq", -EINVAL);
 		return -EINVAL;
 	}
 
@@ -626,6 +637,7 @@ static int qbam_probe(struct platform_device *pdev)
 	if (ret) {
 		qbam_err(qbam_dev, "missing '%s' DT entry",
 			 QBAM_OF_SUM_THRESHOLD);
+		qbam_boot_trace(pdev, "missing-summing-threshold", ret);
 		return ret;
 	}
 
@@ -652,18 +664,23 @@ static int qbam_probe(struct platform_device *pdev)
 	qbam_dev->dma_dev.device_tx_status		= qbam_tx_status;
 
 	/* Regiser to DMA framework */
-	dma_async_device_register(&qbam_dev->dma_dev);
+	qbam_boot_trace(pdev, "before-dma-register", 0);
+	ret = dma_async_device_register(&qbam_dev->dma_dev);
+	qbam_boot_trace(pdev, "after-dma-register", ret);
 
 	/*
 	 * Do not return error in order to not break the existing
 	 * way of requesting channels.
 	 */
+	qbam_boot_trace(pdev, "before-of-dma-register", 0);
 	ret = of_dma_controller_register(of_node, qbam_dma_xlate, qbam_dev);
+	qbam_boot_trace(pdev, "after-of-dma-register", ret);
 	if (ret) {
 		qbam_err(qbam_dev, "error:%d of_dma_controller_register()\n",
 			 ret);
 		goto err_unregister_dma;
 	}
+	qbam_boot_trace(pdev, "probe-complete", 0);
 	return 0;
 
 err_unregister_dma:
