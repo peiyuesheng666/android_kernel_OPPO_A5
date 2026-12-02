@@ -96,6 +96,41 @@ static int devbw_get_dev_status(struct device *dev,
 #define PROP_PORTS "qcom,src-dst-ports"
 #define PROP_ACTIVE "qcom,active-only"
 
+/* PBAM00 A.35 describes bandwidth steps in MB/s using qcom,bw-tbl.
+ * These are bus requests, not voltages. Preserve v2 OPP precedence and
+ * register the original steps with the current devfreq OPP framework.
+ */
+static int a5_add_legacy_bw_opps(struct device *dev)
+{
+	const __be32 *table;
+	int length, count, i, ret;
+	u32 previous = 0;
+
+	if (!of_machine_is_compatible("qcom,sdm450"))
+		return -ENODEV;
+	table = of_get_property(dev->of_node, "qcom,bw-tbl", &length);
+	if (!table || length <= 0 || length % sizeof(*table))
+		return -EINVAL;
+	count = length / sizeof(*table);
+	for (i = 0; i < count; i++) {
+		u32 step = be32_to_cpup(table + i);
+
+		if (i && step <= previous)
+			return -EINVAL;
+		previous = step;
+	}
+	for (i = 0; i < count; i++) {
+		ret = dev_pm_opp_add(dev, be32_to_cpup(table + i), 0);
+		if (ret) {
+			while (i--)
+				dev_pm_opp_remove(dev, be32_to_cpup(table + i));
+			return ret;
+		}
+	}
+	dev_info(dev, "A5 registered %d legacy bandwidth OPPs\n", count);
+	return 0;
+}
+
 int devfreq_add_devbw(struct device *dev)
 {
 	struct dev_data *d;
