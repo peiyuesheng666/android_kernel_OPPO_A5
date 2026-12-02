@@ -77,7 +77,14 @@ def prepare(source, output):
     assert contract['props']['status'] == b'disabled\0'
     assert 'soc' not in root['children'] and 'soc@0' in root['children']
     vendor_soc = contract['children'].pop('soc')
-    vendor_soc['props']['status'] = b'disabled\0'
+    # Early IRQ/clocksource discovery scans matching nodes globally and does
+    # not inherit a disabled parent's status. Disable every retained firmware
+    # node itself so its GIC/timer cannot claim the active ACK hardware first.
+    def disable_firmware(node):
+        node['props']['status'] = b'disabled\0'
+        for child in node['children'].values():
+            disable_firmware(child)
+    disable_firmware(vendor_soc)
     # libfdt permits a unit address to be omitted in a path. Put exact /soc
     # first so firmware /soc lookups cannot resolve to ACK /soc@0 instead.
     root['children'] = {'soc': vendor_soc, **root['children']}
