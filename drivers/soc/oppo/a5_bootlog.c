@@ -3,6 +3,7 @@
  * All block I/O is sleepable. Panic only marks the path unavailable; existing
  * ramoops/panic handling remains responsible for atomic crash capture.
  */
+#include "a5_bootguard.h"
 #include <linux/hex.h>
 #include <linux/of.h>
 #include <linux/panic_notifier.h>
@@ -265,6 +266,14 @@ static int a5_snapshot(enum a5p_reason reason)
 	return ret;
 }
 
+int a5_bootlog_commit(void)
+{
+	int ret = a5_snapshot(A5P_BOOT_FAILURE);
+
+	pr_notice("A5LOGPART: final failure commit status=%d\n", ret);
+	return ret;
+}
+
 static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
 {
 	unsigned int i;
@@ -419,7 +428,7 @@ static int __init a5_log_init(void)
 	struct task_struct *task;
 	int ret;
 
-	if (!enabled || !of_machine_is_compatible("oppo,pbam00"))
+	if (!enabled || !a5_diagnostics_present())
 		return 0;
 	BUILD_BUG_ON(PAGE_SIZE != A5P_PAGE);
 	BUILD_BUG_ON(sizeof(struct a5p_record) != 80);

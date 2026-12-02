@@ -7,3 +7,11 @@ config OPPO_A5_BOOTLOG
 	  Preserve A5 boot logs in protected per-boot banks at the last 2 MiB
 	  of the geometrically checked logdump partition. Enabled by a5logpart=1.
 	  This driver never restarts the phone or enables automatic rescue.
+
+config OPPO_A5_BOOTGUARD
+	bool "OPPO A5 boot deadline and early failure capture"
+	depends on OPPO_A5_BOOTLOG && PSTORE_RAM
+	help
+	  Explicitly enabled by a5bootguard=seconds on PBAM00 only. Preserve
+	  failure snapshots and request Recovery if boot completion is missing.
+	  This software deadline requires a running kernel scheduler.

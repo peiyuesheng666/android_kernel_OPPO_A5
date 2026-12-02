@@ -139,4 +139,25 @@
 	status = "okay";
 };
 
+/* Board-specific LK restart cookie, shared by the deadline and normal reboot.
+ * Keep the upstream SoC and PMIC descriptions unchanged.
+ */
+&soc {
+	a5_bootguard: bootguard@860065c {
+		compatible = "oppo,pbam00-bootguard";
+		reg = <0x0860065c 4>;
+	};
+	a5_imem: syscon@8600000 {
+		compatible = "syscon", "simple-mfd";
+		reg = <0x08600000 0x1000>;
+		reboot-mode {
+			compatible = "syscon-reboot-mode";
+			offset = <0x65c>;
+			mode-normal = <0x77665501>;
+			mode-recovery = <0x77665502>;
+			mode-bootloader = <0x77665500>;
+		};
+	};
+};
+
 #include "oppo-a5-lk-firmware.dtsi"
