@@ -4370,7 +4370,14 @@ parse_mclk_freq:
 		goto err;
 	}
 
-	msm8952_force_spk_mux_on(card);
+	/*
+	 * PBAM00 A.35 routes RX3 through LINE_OUT to its external PA and
+	 * explicitly leaves the internal SPK mux at ZERO. The old A57
+	 * workaround overrides that selection and forces both DAC paths on.
+	 * Keep A5 controls owned by the real vendor mixer/DAPM routes.
+	 */
+	if (!pdata->a5_spk_pa)
+		msm8952_force_spk_mux_on(card);
 
 	return 0;
 err:
