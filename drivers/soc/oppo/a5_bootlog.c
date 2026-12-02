@@ -370,24 +370,35 @@ static struct notifier_block a5_reboot_nb = {
 
 static int a5_log_thread(void *unused)
 {
-	unsigned int seq;
+	unsigned int attempt, periodic_round = 1;
 	int ret;
 
-	for (seq = 0; seq < 600; seq++) {
+	for (attempt = 0; attempt < 600; attempt++) {
+		if (kthread_should_stop() || READ_ONCE(a5_final_committed) ||
+		    atomic_read(&a5_panicking))
+			goto stopped;
 		ret = a5_snapshot(A5P_PERIODIC);
 		if (ret != -ENODEV && ret != -EBUSY)
 			break;
 		msleep(50);
 	}
-	for (seq = 1; seq <= 246; seq++) {
-		if (READ_ONCE(a5_final_committed))
-			break;
+	/* Runtime failures are not limited to the first minutes after boot.
+	 * Keep the existing fast/steady intervals, but saturate the warm-up
+	 * counter instead of ending the writer (or eventually wrapping it).
+	 */
+	while (!kthread_should_stop() && !READ_ONCE(a5_final_committed) &&
+	       !atomic_read(&a5_panicking)) {
 		ret = a5_snapshot(A5P_PERIODIC);
 		if (ret)
 			pr_err_ratelimited("A5LOGPART: snapshot unavailable status=%d (protected evidence is never overwritten)\n", ret);
-		msleep(seq < 120 && !ret ? 250 : 5000);
+		msleep(periodic_round < 120 && !ret ? 250 : 5000);
+		if (periodic_round < 120)
+			periodic_round++;
 	}
-	pr_notice("A5LOGPART: periodic window ended; reboot/bootguard commit remains armed\n");
+stopped:
+	pr_notice("A5LOGPART: periodic logger stopped final=%u panic=%d stop=%d; reboot/bootguard commit remains armed\n",
+		  READ_ONCE(a5_final_committed), atomic_read(&a5_panicking),
+		  kthread_should_stop());
 	return 0;
 }
 
