@@ -36,6 +36,7 @@
 #include <media/msm_media_info.h>
 
 #include "vidc_hfi_api.h"
+#include "pbam00_v4l2_compat.h"
 
 #define MSM_VIDC_DRV_NAME "msm_vidc_driver"
 //#define MSM_VIDC_VERSION KERNEL_VERSION(0, 0, 1)
