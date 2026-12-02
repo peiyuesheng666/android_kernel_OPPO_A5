@@ -196,8 +196,13 @@ int devfreq_add_devbw(struct device *dev)
 	}
 
 	ret = dev_pm_opp_of_add_table(dev);
-	if (ret)
+	if (ret == -ENODEV &&
+	    !of_find_property(dev->of_node, "operating-points-v2", NULL))
+		ret = a5_add_legacy_bw_opps(dev);
+	if (ret) {
 		dev_err(dev, "Couldn't parse OPP table:%d\n", ret);
+		return ret;
+	}
 
 	d->bus_client = msm_bus_scale_register_client(&d->bw_data);
 	if (!d->bus_client) {
