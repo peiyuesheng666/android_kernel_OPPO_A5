@@ -31,6 +31,14 @@ if PM_DEVFREQ
 
 comment "DEVFREQ Governors"
 
+config DEVFREQ_GOV_CPUFREQ
+	bool "CPU frequency based device bandwidth governor"
+	depends on CPU_FREQ
+	help
+	  Restore the Qualcomm CPU-to-device bandwidth maps used by PBAM00.
+	  Votes track real CPU policy frequency transitions.
+
+
 config DEVFREQ_GOV_SIMPLE_ONDEMAND
 	tristate "Simple Ondemand"
 	help
