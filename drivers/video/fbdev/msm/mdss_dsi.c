@@ -466,6 +466,9 @@ int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
     }
 
     if (mdss_oppo_a5_gesture_active()) {
+        /* A.35 selects suspend pins even when incell power is retained. */
+        ret = mdss_dsi_pinctrl_set_state(ctrl_pdata, false);
+        pr_info("pbam00: gesture suspend pinctrl rc=%d\n", ret);
         ctrl_pdata->pbam00_gesture_power_held = true;
         pr_info("pbam00: retain incell gesture supplies and reset\n");
         return 0;
