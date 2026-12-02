@@ -5,6 +5,10 @@
 #ifndef MSM_DIGITAL_CDC_H
 #define MSM_DIGITAL_CDC_H
 
+#ifdef CONFIG_MACH_OPPO_A5
+#include <linux/mutex.h>
+#endif
+
 #define HPHL_PA_DISABLE (0x01 << 1)
 #define HPHR_PA_DISABLE (0x01 << 2)
 #define SPKR_PA_DISABLE (0x01 << 3)
@@ -58,6 +62,10 @@ struct msm_cap_mode {
 };
 
 struct msm_dig_priv {
+#ifdef CONFIG_MACH_OPPO_A5
+	struct mutex a5_stream_clk_lock;
+	unsigned int a5_stream_clk_users;
+#endif
 	struct snd_soc_component *component;
 	struct device *dev;
 	u32 comp_enabled[MSM89XX_RX_MAX];

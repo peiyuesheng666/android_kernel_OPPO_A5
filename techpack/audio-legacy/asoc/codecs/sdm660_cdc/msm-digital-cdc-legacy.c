@@ -2304,6 +2304,63 @@ static int msm_digital_cdc_dt_parse_vreg_info(struct device *dev,
 	return 0;
 }
 
+#ifdef CONFIG_MACH_OPPO_A5
+/* RX and TX share the digital codec MCLK/PDM gates. The camera's short
+ * start sound stops before its capture stream: dropping RX must not stop
+ * the still-active ADC and leave the DSP repeating its last DMA buffer.
+ */
+static int msm_dig_cdc_dai_startup(struct snd_pcm_substream *substream,
+                                 struct snd_soc_dai *dai)
+{
+	struct snd_soc_component *component = dai->component;
+	struct msm_dig_priv *priv = snd_soc_component_get_drvdata(component);
+	int ret = 0;
+
+	mutex_lock(&priv->a5_stream_clk_lock);
+	if (!priv->a5_stream_clk_users) {
+		ret = snd_soc_component_update_bits(component,
+			MSM89XX_CDC_CORE_CLK_PDM_CTL, 0x03, 0x03);
+		if (ret < 0)
+			goto out;
+		ret = snd_soc_component_update_bits(component,
+			MSM89XX_CDC_CORE_CLK_MCLK_CTL, 0x01, 0x01);
+		if (ret < 0) {
+			snd_soc_component_update_bits(component,
+				MSM89XX_CDC_CORE_CLK_PDM_CTL, 0x03, 0x00);
+			goto out;
+		}
+	}
+	priv->a5_stream_clk_users++;
+	dev_info(component->dev, "A5 shared codec clock: start stream=%d users=%u\n",
+		 substream->stream, priv->a5_stream_clk_users);
+	ret = 0;
+out:
+	mutex_unlock(&priv->a5_stream_clk_lock);
+	return ret;
+}
+
+static void msm_dig_cdc_dai_shutdown(struct snd_pcm_substream *substream,
+                                   struct snd_soc_dai *dai)
+{
+	struct snd_soc_component *component = dai->component;
+	struct msm_dig_priv *priv = snd_soc_component_get_drvdata(component);
+
+	mutex_lock(&priv->a5_stream_clk_lock);
+	if (WARN_ON(!priv->a5_stream_clk_users))
+		goto out;
+	priv->a5_stream_clk_users--;
+	dev_info(component->dev, "A5 shared codec clock: stop stream=%d users=%u\n",
+		 substream->stream, priv->a5_stream_clk_users);
+	if (!priv->a5_stream_clk_users) {
+		snd_soc_component_update_bits(component,
+			MSM89XX_CDC_CORE_CLK_MCLK_CTL, 0x01, 0x00);
+		snd_soc_component_update_bits(component,
+			MSM89XX_CDC_CORE_CLK_PDM_CTL, 0x03, 0x00);
+	}
+out:
+	mutex_unlock(&priv->a5_stream_clk_lock);
+}
+#else
 static int msm_dig_cdc_dai_startup(struct snd_pcm_substream *substream,
 				   struct snd_soc_dai *dai)
 {
@@ -2340,6 +2397,8 @@ static void msm_dig_cdc_dai_shutdown(struct snd_pcm_substream *substream,
 	snd_soc_component_update_bits(component,
 		MSM89XX_CDC_CORE_CLK_PDM_CTL, 0x03, 0x00);
 }
+
+#endif
 
 static struct snd_soc_dai_ops msm_dig_dai_ops = {
 	.hw_params = msm_dig_cdc_hw_params,
@@ -2526,6 +2585,9 @@ static int msm_dig_cdc_probe(struct platform_device *pdev)
 	if (!msm_dig_cdc)
 		return -ENOMEM;
 	msm_dig_cdc->dev = &pdev->dev;
+#ifdef CONFIG_MACH_OPPO_A5
+	mutex_init(&msm_dig_cdc->a5_stream_clk_lock);
+#endif
 	if (pdev->dev.of_node == NULL)
 		return -EINVAL;
 
