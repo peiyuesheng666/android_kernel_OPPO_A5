@@ -54,6 +54,7 @@ kernelsu-objs += selinux/inode.o
 kernelsu-objs += selinux/selinux.o
 kernelsu-objs += selinux/rules.o
 kernelsu-objs += selinux/sepolicy.o
+kernelsu-objs += selinux/a5_legacy_policy.o
 
 kernelsu-objs += sulog/event.o
 kernelsu-objs += sulog/fd.o

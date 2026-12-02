@@ -4,6 +4,8 @@
 #include <linux/types.h>
 
 #include "ss/policydb.h"
+#include "policy_compat.h"
+void ksu_retarget_original_types(const struct policydb *old, const struct policydb *new);
 
 struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol);
 

@@ -51,9 +51,13 @@ void apply_kernelsu_rules()
         pr_info("SELinux permissive or disabled, apply rules!\n");
     }
 
-    mutex_lock(&selinux_state.policy_mutex);
+    mutex_lock(&KSU_POLICY_MUTEX);
 
-    old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+    old_pol = ksu_policy_snapshot();
+    if (IS_ERR(old_pol)) {
+        pr_err("cannot snapshot live policy: %ld\n", PTR_ERR(old_pol));
+        goto out_unlock;
+    }
     backup_sepolicy = ksu_dup_sepolicy(old_pol);
     if (IS_ERR(backup_sepolicy)) {
         pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup_sepolicy));
@@ -160,13 +164,26 @@ void apply_kernelsu_rules()
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
 
+#ifdef KSU_SELINUX_LEGACY_SS
+    {
+        u32 seqno = pol->latest_granting;
+        int publish_ret = ksu_policy_publish(old_pol, pol);
+        if (publish_ret) {
+            pr_err("live policy changed during transaction: %d\n", publish_ret);
+            ksu_destroy_sepolicy(pol);
+            goto out_unlock;
+        }
+        reset_avc_cache(seqno);
+    }
+#else
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
     ksu_destroy_sepolicy(old_pol);
-
     reset_avc_cache(pol->latest_granting);
+#endif
 out_unlock:
-    mutex_unlock(&selinux_state.policy_mutex);
+    ksu_policy_drop_snapshot(old_pol);
+    mutex_unlock(&KSU_POLICY_MUTEX);
 }
 
 #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
@@ -466,9 +483,13 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
         pr_info("SELinux permissive or disabled when handle policy!\n");
     }
 
-    mutex_lock(&selinux_state.policy_mutex);
+    mutex_lock(&KSU_POLICY_MUTEX);
 
-    old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+    old_pol = ksu_policy_snapshot();
+    if (IS_ERR(old_pol)) {
+        ret = PTR_ERR(old_pol);
+        goto out_unlock;
+    }
     pol = ksu_dup_sepolicy(old_pol);
     if (IS_ERR(pol)) {
         ret = PTR_ERR(pol);
@@ -520,21 +541,35 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
     }
 
     pol->latest_granting = old_pol->latest_granting + 1;
-    if (!ksu_advance_original_types(db, &old_pol->policydb, old_pol->latest_granting, pol->latest_granting))
+    if (!ksu_advance_original_types(db, ksu_policy_old_db(old_pol), old_pol->latest_granting, pol->latest_granting))
         pr_warn("failed to carry original type metadata, use backup lookups\n");
 
+#ifdef KSU_SELINUX_LEGACY_SS
+    {
+        u32 seqno = pol->latest_granting;
+        int publish_ret = ksu_policy_publish(old_pol, pol);
+        if (publish_ret) {
+            pr_err("live policy changed during transaction: %d\n", publish_ret);
+            ksu_destroy_sepolicy(pol);
+            ret = publish_ret;
+            goto out_unlock;
+        }
+        reset_avc_cache(seqno);
+    }
+#else
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
     ksu_destroy_sepolicy(old_pol);
-
     reset_avc_cache(pol->latest_granting);
+#endif
     ret = success_cmd_count;
     goto out_unlock;
 
 out_drop_new_policy:
     ksu_destroy_sepolicy(pol);
 out_unlock:
-    mutex_unlock(&selinux_state.policy_mutex);
+    ksu_policy_drop_snapshot(old_pol);
+    mutex_unlock(&KSU_POLICY_MUTEX);
 out_free:
     kvfree(payload);
 
