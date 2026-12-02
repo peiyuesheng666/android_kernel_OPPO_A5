@@ -1094,6 +1094,32 @@ static void arm_iommu_get_dma_window(struct device *dev, u64 *dma_addr,
 		np = dev->of_node;
 
 	ranges = of_get_property(np, "qcom,iommu-dma-addr-pool", &len);
+	if (!ranges &&
+	    of_device_is_compatible(np, "qcom,msm-vidc,context-bank")) {
+		struct device_node *root = of_find_node_by_path("/");
+		u32 soc, board;
+		bool a5 = root &&
+			!of_property_read_u32(root, "qcom,msm-id", &soc) &&
+			soc == 0x152 &&
+			!of_property_read_u32_index(root, "qcom,board-id", 2,
+						   &board) && board == 18031;
+
+		of_node_put(root);
+		/* A.35 supplied two u32 cells directly to create_mapping().
+		 * Default DMA attachment now precedes the video probe, so
+		 * honour that same window here, before allocating its cookie.
+		 */
+		if (a5) {
+			ranges = of_get_property(np, "virtual-addr-pool", &len);
+			if (ranges && len >= 2 * sizeof(*ranges)) {
+				*dma_addr = be32_to_cpup(ranges);
+				*dma_size = be32_to_cpup(ranges + 1);
+				dev_info(dev, "A5 video DMA window %#llx + %#llx\n",
+					 *dma_addr, *dma_size);
+				return;
+			}
+		}
+	}
 	if (!ranges)
 		return;
 
