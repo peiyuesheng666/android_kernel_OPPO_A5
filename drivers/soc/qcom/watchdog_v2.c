@@ -716,18 +716,8 @@ static int msm_watchdog_remove(struct platform_device *pdev)
 	return 0;
 }
 
-#ifdef CONFIG_MACH_OPPO_A5
-extern bool msm_a5_bootguard_armed(void);
-#endif
-
 void msm_trigger_wdog_bite(void)
 {
-#ifdef CONFIG_MACH_OPPO_A5
-	if (msm_a5_bootguard_armed()) {
-		pr_emerg("A5BOOTGUARD: watchdog requested reset, entering recovery\n");
-		emergency_restart();
-	}
-#endif
 	if (!wdog_data)
 		return;
 

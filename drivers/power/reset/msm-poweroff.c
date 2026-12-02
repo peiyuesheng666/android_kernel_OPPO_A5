@@ -76,34 +76,7 @@ static bool scm_dload_supported;
 static void set_dload_mode(int on);
 static bool force_warm_reboot;
 
-#ifdef CONFIG_MACH_OPPO_A5
-static bool a5_restart_ready;
-static bool a5_recovery_armed;
-int msm_a5_bootguard_reason(bool recovery);
-bool msm_a5_bootguard_armed(void);
-bool msm_a5_bootguard_armed(void)
-{
-	return READ_ONCE(a5_recovery_armed);
-}
-/* Prepare the existing LK recovery cookie for a watchdog reset.  This is
- * best effort: firmware may override it for some hardware reset causes. */
-int msm_a5_bootguard_reason(bool recovery)
-{
-    int ret;
-    if (!READ_ONCE(a5_restart_ready) || !restart_reason)
-        return -EAGAIN;
-    ret = qpnp_pon_set_restart_reason(recovery ?
-            PON_RESTART_REASON_RECOVERY : PON_RESTART_REASON_UNKNOWN);
-    if (ret)
-        return ret;
-    if (recovery)
-        set_dload_mode(0);
-    __raw_writel(recovery ? 0x77665502 : 0x77665501, restart_reason);
-    mb();
-    WRITE_ONCE(a5_recovery_armed, recovery);
-    return 0;
-}
-#endif
+
 
 
 /* interface for exporting attributes */
@@ -518,7 +491,7 @@ static void msm_restart_prepare(const char *cmd)
 	}
 
 #ifdef CONFIG_MACH_OPPO_A5
-    /* A5: retain ramoops while entering recovery after a failed boot. */
+    /* A5: preserve ramoops across panic or an explicit recovery reboot. */
     if (in_panic || (cmd && !strncmp(cmd, "recovery", 8)))
         need_warm_reset = true;
 #endif
@@ -533,10 +506,14 @@ static void msm_restart_prepare(const char *cmd)
 		qpnp_pon_system_pwr_off(PON_POWER_OFF_HARD_RESET);
 
 	if (in_panic) {
-		// Reboot to recovery
-		qpnp_pon_set_restart_reason(
-			PON_RESTART_REASON_RECOVERY);
+#ifdef CONFIG_MACH_OPPO_A5
+		/* Automatic recovery was withdrawn; retain a normal reboot reason. */
+		qpnp_pon_set_restart_reason(PON_RESTART_REASON_UNKNOWN);
+		__raw_writel(0x77665501, restart_reason);
+#else
+		qpnp_pon_set_restart_reason(PON_RESTART_REASON_RECOVERY);
 		__raw_writel(0x77665502, restart_reason);
+#endif
 		goto finish_set_restart_reason;
 	}
 
@@ -617,22 +594,8 @@ static void deassert_ps_hold(void)
 static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
 {
 #ifdef CONFIG_MACH_OPPO_A5
-	/* Every restart before Android disarms the guard is a failed boot.
-	 * Named init failures (for example netbpfload-failed) must not
-	 * clear the recovery cookie and start another normal-boot loop.
-	 */
-	bool a5_recovery = msm_a5_bootguard_armed();
-
-	if (a5_recovery)
-		pr_notice("A5BOOTGUARD: early reboot cmd=%s redirected to recovery\n",
-			  cmd ? cmd : "(none)");
-
-	if (a5_recovery)
-		cmd = "recovery";
 	pr_notice("A5BOOTCRUMB: MSM restart mode=%d cmd=%s panic=%d\n",
 		  reboot_mode, cmd ? cmd : "(none)", in_panic);
-	if (msm_a5_bootguard_armed() && !in_panic)
-		kmsg_dump(KMSG_DUMP_OOPS);
 #endif
 	pr_notice("Going down for restart now\n");
 
@@ -642,11 +605,7 @@ static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
 	 * Trigger a watchdog bite here and if this fails,
 	 * device will take the usual restart path.
 	 */
-#ifdef CONFIG_MACH_OPPO_A5
-	if (!a5_recovery && WDOG_BITE_ON_PANIC && in_panic)
-#else
 	if (WDOG_BITE_ON_PANIC && in_panic)
-#endif
 		msm_trigger_wdog_bite();
 
 	scm_disable_sdi();
@@ -718,9 +677,6 @@ static int msm_restart_probe(struct platform_device *pdev)
 
 	force_warm_reboot = of_property_read_bool(dev->of_node,
 						"qcom,force-warm-reboot");
-#ifdef CONFIG_MACH_OPPO_A5
-	WRITE_ONCE(a5_restart_ready, true);
-#endif
 
 	return 0;
 

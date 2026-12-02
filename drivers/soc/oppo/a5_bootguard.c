@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* PBAM00 experimental boot deadline; enabled only by a5bootguard=seconds. */
-#include <linux/reboot.h>
+/* PBAM00 early diagnostics. Legacy a5bootguard= only enables capture.
+ * No boot deadline, recovery cookie, or automatic reboot is installed. */
 #include <linux/a5_bootguard.h>
 #include <linux/export.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/kobject.h>
-#include <linux/kthread.h>
-#include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
 #include <linux/ktime.h>
 #include <linux/sysfs.h>
 #include <linux/kmsg_dump.h>
-#include <linux/io.h>
-#include <linux/of_address.h>
 
-extern int msm_a5_bootguard_reason(bool recovery);
-static unsigned int timeout;
-static bool boot_completed, recovery_armed;
+static bool capture_enabled, boot_completed;
 static DEFINE_MUTEX(guard_lock);
 static unsigned int fde_provision, fde_map;
 static DEFINE_RAW_SPINLOCK(ice_event_lock);
@@ -35,7 +29,7 @@ void a5_guard_ice_event(enum a5_ice_event event)
 {
 	unsigned long flags;
 
-	if (!READ_ONCE(timeout) || (unsigned int)event >= A5_ICE_EVENT_COUNT)
+	if (!READ_ONCE(capture_enabled) || (unsigned int)event >= A5_ICE_EVENT_COUNT)
 		return;
 	raw_spin_lock_irqsave(&ice_event_lock, flags);
 	if (event == A5_ICE_RESET || event == A5_ICE_CLOCK_OFF) {
@@ -79,14 +73,14 @@ static void a5_replay_ice_timeline(void)
 
 void a5_guard_fde_provision(bool sdcc, bool ufs, bool wrapped, bool stock_pipe)
 {
-	if (timeout)
+	if (capture_enabled)
 		WRITE_ONCE(fde_provision, BIT(3) | (stock_pipe << 4) | (wrapped << 2) | (ufs << 1) | sdcc);
 }
 EXPORT_SYMBOL_GPL(a5_guard_fde_provision);
 
 void a5_guard_fde_map(bool matches_stock, bool matches_baseline)
 {
-	if (timeout)
+	if (capture_enabled)
 		WRITE_ONCE(fde_map, BIT(2) | (matches_baseline << 1) | matches_stock);
 }
 EXPORT_SYMBOL_GPL(a5_guard_fde_map);
@@ -106,34 +100,12 @@ static int __init a5_guard_setup(char *value)
 {
 	unsigned int seconds;
 	if (!kstrtouint(value, 10, &seconds) && seconds >= 30 && seconds <= 600)
-		timeout = seconds;
+		capture_enabled = true;
 	return 1;
 }
 __setup("a5bootguard=", a5_guard_setup);
 
-/* Seed LK's warm-reset reason before starting the device drivers. The
- * normal bootguard still arms the PMIC once its driver becomes available. */
-static int __init a5_guard_arm_imem(void)
-{
-	struct device_node *np;
-	void __iomem *reason;
 
-	if (!timeout)
-		return 0;
-	np = of_find_compatible_node(NULL, NULL, "qcom,msm-imem-restart_reason");
-	if (!np)
-		return -ENODEV;
-	reason = of_iomap(np, 0);
-	of_node_put(np);
-	if (!reason)
-		return -ENOMEM;
-	writel(0x77665502, reason);
-	readl(reason);
-	iounmap(reason);
-	pr_notice("A5BOOTGUARD: early IMEM recovery reason armed\n");
-	return 0;
-}
-early_initcall(a5_guard_arm_imem);
 
 
 static ssize_t boot_completed_show(struct kobject *kobj,
@@ -142,22 +114,23 @@ static ssize_t boot_completed_show(struct kobject *kobj,
 	return scnprintf(buf, PAGE_SIZE, "%u\n", READ_ONCE(boot_completed));
 }
 
+static void a5_replay_early(void);
+
 static ssize_t boot_completed_store(struct kobject *kobj,
 		struct kobj_attribute *attr, const char *buf, size_t count)
 {
-	int ret = 0;
 	if (!sysfs_streq(buf, "1"))
 		return -EINVAL;
 	mutex_lock(&guard_lock);
-	if (recovery_armed)
-		ret = msm_a5_bootguard_reason(false);
-	if (!ret) {
+	if (!boot_completed) {
 		boot_completed = true;
-		recovery_armed = false;
-		pr_notice("A5BOOTGUARD: Android boot completed, disarmed\n");
+		a5_replay_early();
+		a5_replay_fde();
+		a5_replay_ice_timeline();
+		pr_notice("A5BOOTLOG: Android boot completed\n");
 	}
 	mutex_unlock(&guard_lock);
-	return ret ? ret : count;
+	return count;
 }
 static struct kobj_attribute completed_attr =
 	__ATTR(boot_completed, 0600, boot_completed_show, boot_completed_store);
@@ -175,7 +148,7 @@ static int __init a5_capture_early(void)
 	unsigned int count = 0, scanned;
 	size_t len;
 
-	if (!timeout)
+	if (!capture_enabled)
 		return 0;
 	kmsg_dump_rewind(&iter);
 	for (scanned = 0; scanned < 4096 && count < A5_EARLY_ROWS; scanned++) {
@@ -201,58 +174,11 @@ static void a5_replay_early(void)
 		pr_notice("A5EARLY: %s", a5_early[i]);
 }
 
-static int a5_guard_thread(void *unused)
-{
-	u64 deadline = ktime_get_boottime_ns() + (u64)timeout * NSEC_PER_SEC;
-	int ret;
-	for (;;) {
-		mutex_lock(&guard_lock);
-		if (boot_completed) {
-			mutex_unlock(&guard_lock);
-			return 0;
-		}
-		if (!recovery_armed) {
-			ret = msm_a5_bootguard_reason(true);
-			if (!ret) {
-				recovery_armed = true;
-				pr_notice("A5BOOTGUARD: PMIC/IMEM recovery reason armed\n");
-			}
-		}
-		if (ktime_get_boottime_ns() >= deadline) {
-			bool armed = recovery_armed;
-
-			mutex_unlock(&guard_lock);
-			pr_emerg("A5BOOTGUARD: no sys.boot_completed after %u seconds; restarting to recovery\n",
-				 timeout);
-			a5_replay_early();
-			a5_replay_fde();
-			a5_replay_ice_timeline();
-			kmsg_dump(KMSG_DUMP_OOPS);
-			/* Do not reset before the log partition commit completes.
-			 * Retain the running kernel and retry if storage is unavailable.
-			 * Hardware resets/panics cannot use this sleepable path.
-			 */
-			while ((ret = a5_bootlog_commit())) {
-				pr_emerg("A5BOOTGUARD: log commit failed (%d); recovery reset deferred\n", ret);
-				msleep(5000);
-			}
-			/* Avoid waiting on suspended or wedged device drivers. */
-			if (armed)
-				emergency_restart();
-			kernel_restart("recovery");
-			panic("A5BOOTGUARD: recovery restart returned");
-		}
-		mutex_unlock(&guard_lock);
-		msleep(500);
-	}
-}
-
 static int __init a5_guard_init(void)
 {
 	struct kobject *kobj;
-	struct task_struct *task;
 	int ret;
-	if (!timeout)
+	if (!capture_enabled)
 		return 0;
 	kobj = kobject_create_and_add("a5_bootguard", kernel_kobj);
 	if (!kobj)
@@ -262,13 +188,7 @@ static int __init a5_guard_init(void)
 		kobject_put(kobj);
 		return ret;
 	}
-	pr_notice("A5BOOTGUARD: armed for %u seconds\n", timeout);
-	task = kthread_run(a5_guard_thread, NULL, "a5-bootguard");
-	if (IS_ERR(task)) {
-		sysfs_remove_file(kobj, &completed_attr.attr);
-		kobject_put(kobj);
-		return PTR_ERR(task);
-	}
+	pr_notice("A5BOOTLOG: early diagnostic capture enabled\n");
 	return 0;
 }
 subsys_initcall(a5_guard_init);
