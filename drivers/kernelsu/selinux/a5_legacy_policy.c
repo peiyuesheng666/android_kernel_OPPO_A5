@@ -14,6 +14,8 @@ struct selinux_policy *ksu_policy_snapshot(void)
     void *data;
     size_t capacity, len;
     int ret, tries;
+    if (!selinux_initialized(&selinux_state))
+        return ERR_PTR(-EINVAL);
     pol = kzalloc(sizeof(*pol), GFP_KERNEL);
     if (!pol)
         return ERR_PTR(-ENOMEM);

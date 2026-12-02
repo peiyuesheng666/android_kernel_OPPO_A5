@@ -92,14 +92,22 @@ void apply_kernelsu_rules()
     if (!ksu_set_original_types(db, &old_pol->policydb, pol->latest_granting))
         pr_warn("failed to save original type metadata, use backup lookups\n");
 
-    ksu_type(db, KERNEL_SU_DOMAIN, "domain");
+    if (!ksu_type(db, KERNEL_SU_DOMAIN, "domain")) {
+        pr_err("failed to create required KernelSU domain\n");
+        ksu_destroy_sepolicy(pol);
+        goto out_unlock;
+    }
     ksu_permissive(db, KERNEL_SU_DOMAIN);
     ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject");
     ksu_typeattribute(db, KERNEL_SU_DOMAIN, "netdomain");
     ksu_typeattribute(db, KERNEL_SU_DOMAIN, "bluetoothdomain");
 
     // Create unconstrained file type
-    ksu_type(db, KERNEL_SU_FILE, "file_type");
+    if (!ksu_type(db, KERNEL_SU_FILE, "file_type")) {
+        pr_err("failed to create required KernelSU file type\n");
+        ksu_destroy_sepolicy(pol);
+        goto out_unlock;
+    }
     ksu_typeattribute(db, KERNEL_SU_FILE, "mlstrustedobject");
     ksu_allow(db, "domain", KERNEL_SU_FILE, ALL, ALL);
 
