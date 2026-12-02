@@ -1,231 +1,438 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Experimental PBAM00 printk snapshots, last 2 MiB of logdump only.
- * Process-context I/O: this is not an atomic/panic block writer.
+/* PBAM00: two protected per-boot banks in logdump's last 2 MiB.
+ * All block I/O is sleepable. Panic only marks the path unavailable; existing
+ * ramoops/panic handling remains responsible for atomic crash capture.
  */
 #include <linux/a5_bootguard.h>
-#include <linux/mutex.h>
+#include <linux/atomic.h>
 #include <linux/bio.h>
 #include <linux/blkdev.h>
-#include <linux/crc32.h>
 #include <linux/delay.h>
-#include <linux/fs.h>
 #include <linux/genhd.h>
 #include <linux/init.h>
+#include <linux/interrupt.h>
+#include <linux/kernel.h>
 #include <linux/kmsg_dump.h>
-#include <linux/mount.h>
+#include <linux/kobject.h>
 #include <linux/kthread.h>
 #include <linux/ktime.h>
+#include <linux/mount.h>
+#include <linux/mutex.h>
+#include <linux/notifier.h>
+#include <linux/random.h>
+#include <linux/reboot.h>
 #include <linux/slab.h>
+#include <linux/sysfs.h>
 #include <linux/vmalloc.h>
+#include "a5_bootlog_protocol.h"
 
 #define LOG_START ((64 - 2) * 1024 * 1024ULL)
-#define SLOT_SIZE (512 * 1024)
-#define DATA_SIZE (SLOT_SIZE - PAGE_SIZE)
-static DEFINE_MUTEX(a5_log_commit_lock);
-static unsigned int a5_log_sequence;
-static bool a5_log_final_committed;
-static bool enabled;
+#define A5_LOG_MODE (FMODE_READ | FMODE_WRITE | FMODE_EXCL)
+static DEFINE_MUTEX(a5_log_lock);
+static atomic_t a5_panicking = ATOMIC_INIT(0);
+static bool enabled, a5_final_committed;
+static struct block_device *a5_bdev;
+static u8 *a5_image, *a5_data, *a5_head;
+static struct a5p_bank a5_banks[2];
+static int a5_current_bank = -1, a5_last_error = -EAGAIN;
+static u64 a5_generation, a5_sequence;
+static u8 a5_boot_id[16];
+
 static int __init a5_log_enable(char *arg)
 {
- enabled = !strcmp(arg, "1");
- return 1;
+	enabled = !strcmp(arg, "1");
+	return 1;
 }
 __setup("a5logpart=", a5_log_enable);
 
-struct a5_log_header {
- char magic[16];
- __le32 version;
- __le32 length;
- __le32 crc;
- __le32 sequence;
- __le64 uptime_ns;
+static bool a5_cannot_sleep(void)
+{
+	/* All real callers are process-context callbacks. This additionally
+	 * rejects accidental atomic callers; it does not make atomic I/O safe.
+	 */
+	return atomic_read(&a5_panicking) || in_atomic() || irqs_disabled();
+}
+
+/* vmalloc buffers only; offsets are relative to the strictly checked tail.
+ * Successful writes include preflush/FUA and submit_bio_wait completion.
+ */
+static int a5_io(bool write, u32 offset, void *buffer, u32 size)
+{
+	struct bio *bio;
+	u32 pos;
+	int ret;
+
+	if (a5_cannot_sleep())
+		return -EWOULDBLOCK;
+	if (!size || offset > A5P_TAIL || size > A5P_TAIL - offset ||
+	    (offset | size) & (A5P_PAGE - 1) || size > A5P_SLOT)
+		return -EINVAL;
+	bio = bio_alloc(GFP_NOIO, size / PAGE_SIZE);
+	if (!bio)
+		return -ENOMEM;
+	bio_set_dev(bio, a5_bdev);
+	bio->bi_iter.bi_sector = (LOG_START + offset) >> 9;
+	bio_set_op_attrs(bio, write ? REQ_OP_WRITE : REQ_OP_READ,
+			 write ? REQ_SYNC | REQ_PREFLUSH | REQ_FUA : REQ_SYNC);
+	for (pos = 0; pos < size; pos += PAGE_SIZE) {
+		if (bio_add_page(bio, vmalloc_to_page((u8 *)buffer + pos),
+				 PAGE_SIZE, 0) != PAGE_SIZE) {
+			bio_put(bio);
+			return -EIO;
+		}
+	}
+	ret = submit_bio_wait(bio);
+	bio_put(bio);
+	return ret;
+}
+
+static int a5_disk_write(void *ctx, u32 offset, const void *buffer, u32 size)
+{
+	return a5_io(true, offset, (void *)buffer, size);
+}
+
+static int a5_reload_locked(void)
+{
+	u32 off, size;
+	int ret;
+
+	for (off = 0; off < A5P_TAIL; off += size) {
+		size = min_t(u32, A5P_SLOT, A5P_TAIL - off);
+		ret = a5_io(false, off, a5_image + off, size);
+		if (ret)
+			return ret;
+	}
+	a5p_scan_bank(a5_image, 0, &a5_banks[0]);
+	a5p_scan_bank(a5_image, 1, &a5_banks[1]);
+	return 0;
+}
+
+static int a5_ready_locked(void)
+{
+	struct block_device *bdev;
+	dev_t dev;
+	int ret;
+
+	if (a5_bdev)
+		return 0;
+	if (!a5_image) {
+		a5_image = vzalloc(A5P_TAIL);
+		a5_data = vzalloc(A5P_DATA);
+		a5_head = vzalloc(A5P_PAGE);
+		if (!a5_image || !a5_data || !a5_head) {
+			vfree(a5_image);
+			vfree(a5_data);
+			vfree(a5_head);
+			a5_image = a5_data = a5_head = NULL;
+			return -ENOMEM;
+		}
+	}
+	dev = name_to_dev_t("PARTLABEL=logdump");
+	if (!dev)
+		return -ENODEV;
+	bdev = blkdev_get_by_dev(dev, A5_LOG_MODE, &a5_bdev);
+	if (IS_ERR(bdev))
+		return PTR_ERR(bdev);
+	/* Refuse another device, partition extent, block size or page geometry. */
+	if (!bdev->bd_part ||
+	    strcmp(bdev->bd_disk->disk_name, "mmcblk0") ||
+	    bdev->bd_part->start_sect != 1672208 ||
+	    part_nr_sects_read(bdev->bd_part) != 131072 ||
+	    bdev_logical_block_size(bdev) > A5P_PAGE) {
+		blkdev_put(bdev, A5_LOG_MODE);
+		return -EINVAL;
+	}
+	a5_bdev = bdev;
+	ret = a5_reload_locked();
+	if (ret) {
+		a5_bdev = NULL;
+		blkdev_put(bdev, A5_LOG_MODE);
+		return ret;
+	}
+	pr_notice("A5LOGPART v2: protected tail banks ready\n");
+	return 0;
+}
+
+static int a5_snapshot_locked(enum a5p_reason reason)
+{
+	struct kmsg_dumper dump = { .active = true };
+	struct a5p_bank *b;
+	size_t len = 0;
+	u64 max;
+	u32 off, aligned;
+	unsigned int slot;
+	int ret;
+
+	if (a5_final_committed)
+		return 0;
+	ret = a5_ready_locked();
+	if (ret)
+		return ret;
+	/* Always rescan stable media after an I/O error, never trust stale RAM. */
+	if (a5_last_error && a5_last_error != -ENOSPC && a5_last_error != -EUCLEAN) {
+		ret = a5_reload_locked();
+		if (ret)
+			return ret;
+		if (a5_current_bank >= 0) {
+			b = &a5_banks[a5_current_bank];
+			if (b->valid && b->generation == a5_generation &&
+			    !memcmp(b->boot_id, a5_boot_id, 16)) {
+				/* A failed completion can still have left a valid header. */
+				a5_sequence = max(a5_sequence, b->sequence);
+			} else if (!a5_sequence) {
+				/* No current-boot record ever committed. Permit exact ACK
+				 * of surviving legacy evidence after an interrupted migration.
+				 */
+				a5_current_bank = -1;
+			}
+		}
+	}
+	if (a5_current_bank < 0) {
+		ret = a5p_pick_bank(a5_banks);
+		if (ret < 0)
+			return ret;
+		max = a5p_max_generation(a5_image, a5_banks);
+		if (max == U64_MAX)
+			return -EOVERFLOW;
+		a5_current_bank = ret;
+		a5_generation = max + 1;
+	}
+	b = &a5_banks[a5_current_bank];
+	/* An unacknowledged earlier boot must never be reached by this writer. */
+	if (b->corrupt || (b->valid &&
+	    (b->generation != a5_generation || memcmp(b->boot_id, a5_boot_id, 16)) &&
+	    !b->acked))
+		return -EUCLEAN;
+	if (a5_sequence == U64_MAX)
+		return -EOVERFLOW;
+	slot = b->valid && !b->legacy ? b->slot ^ 1 : 0;
+	memset(a5_data, 0, A5P_DATA);
+	kmsg_dump_rewind(&dump);
+	if (!kmsg_dump_get_buffer(&dump, true, a5_data, A5P_DATA, &len) || !len)
+		return -ENODATA;
+	a5p_make_record(a5_head, a5_data, len, a5_generation, a5_boot_id,
+			 a5_sequence + 1, ktime_get_boottime_ns(), reason);
+	ret = a5p_publish(a5_disk_write, NULL, a5_current_bank, slot, a5_head, a5_data);
+	if (ret)
+		return ret;
+	/* Mirror only confirmed stable writes. Failed writes force a disk rescan. */
+	off = a5p_slot_offset(a5_current_bank, slot);
+	aligned = ALIGN(len, A5P_PAGE);
+	memcpy(a5_image + off + A5P_PAGE, a5_data, aligned);
+	memcpy(a5_image + off, a5_head, A5P_PAGE);
+	a5p_scan_bank(a5_image, a5_current_bank, b);
+	if (!b->valid || b->generation != a5_generation ||
+	    memcmp(b->boot_id, a5_boot_id, 16) || b->sequence != a5_sequence + 1)
+		return -EIO;
+	a5_sequence++;
+	if (reason != A5P_PERIODIC)
+		a5_final_committed = true;
+	return 0;
+}
+
+static int a5_snapshot(enum a5p_reason reason)
+{
+	int ret;
+
+	if (!enabled)
+		return -ENODEV;
+	if (a5_cannot_sleep())
+		return -EWOULDBLOCK;
+	mutex_lock(&a5_log_lock);
+	ret = a5_snapshot_locked(reason);
+	a5_last_error = ret;
+	mutex_unlock(&a5_log_lock);
+	return ret;
+}
+
+/* Bootguard retries errors, including saturation, before emergency_restart. */
+int a5_bootlog_commit(void)
+{
+	int ret = a5_snapshot(A5P_BOOT_FAILURE);
+
+	pr_notice("A5LOGPART: final failure commit status=%d\n", ret);
+	return ret;
+}
+
+static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	unsigned int i;
+	int len, ret;
+
+	if (a5_cannot_sleep())
+		return -EWOULDBLOCK;
+	mutex_lock(&a5_log_lock);
+	ret = a5_ready_locked();
+	if (!ret)
+		ret = a5_reload_locked();
+	len = scnprintf(buf, PAGE_SIZE,
+		"version=2 ready=%u current_bank=%d current_generation=%llu current_boot_id=%*phN current_sequence=%llu final=%u last_error=%d init_error=%d\n",
+		!!a5_bdev, a5_current_bank, a5_generation, 16, a5_boot_id,
+		a5_sequence, a5_final_committed, a5_last_error, ret);
+	if (!ret) {
+		for (i = 0; i < 2; i++) {
+			const struct a5p_bank *b = &a5_banks[i];
+
+			len += scnprintf(buf + len, PAGE_SIZE - len,
+				"bank=%u state=%s legacy=%u valid_mask=%x generation=%llu boot_id=%*phN sequence=%llu snapshot_crc=%08x evidence_crc=%08x reason=%u\n",
+				i, b->corrupt ? "corrupt" : !b->valid ? "empty" :
+				b->acked ? "acked" : "protected", b->legacy, b->valid_mask,
+				b->generation, 16, b->boot_id, b->sequence,
+				b->snapshot_crc, b->evidence_crc, b->reason);
+		}
+	}
+	mutex_unlock(&a5_log_lock);
+	return len;
+}
+
+/* Host must first archive and validate the complete evidence. A token carries
+ * exact bank/boot/snapshot/bank-CRC identity; no wildcard or automatic ACK.
+ */
+static ssize_t ack_store(struct kobject *kobj, struct kobj_attribute *attr,
+			 const char *buf, size_t count)
+{
+	struct a5p_bank token = { .valid = true };
+	unsigned long long generation, sequence;
+	u32 snapshot_crc, evidence_crc, off;
+	unsigned int bank;
+	char id[33], extra;
+	int ret;
+
+	if (sscanf(buf, "%u %llu %32s %llu %x %x %c", &bank, &generation,
+		   id, &sequence, &snapshot_crc, &evidence_crc, &extra) != 6 ||
+	    bank > 1 || strlen(id) != 32 || hex2bin(token.boot_id, id, 16))
+		return -EINVAL;
+	token.generation = generation;
+	token.sequence = sequence;
+	token.snapshot_crc = snapshot_crc;
+	token.evidence_crc = evidence_crc;
+	if (a5_cannot_sleep())
+		return -EWOULDBLOCK;
+	mutex_lock(&a5_log_lock);
+	ret = a5_ready_locked();
+	if (ret)
+		goto out;
+	ret = a5_reload_locked();
+	if (ret)
+		goto out;
+	/* Current-bank ACKs could race periodic/final snapshots: always reject. */
+	ret = a5p_authorize_ack(bank, a5_current_bank, &a5_banks[bank], &token);
+	if (ret)
+		goto out;
+	a5p_make_ack(a5_head, bank, &token);
+	ret = a5p_publish_ack(a5_disk_write, NULL, bank, a5_head);
+	if (ret)
+		goto out;
+	off = A5P_ACK_BASE + bank * 2 * A5P_PAGE;
+	memcpy(a5_image + off, a5_head, A5P_PAGE);
+	memcpy(a5_image + off + A5P_PAGE, a5_head, A5P_PAGE);
+	a5p_scan_bank(a5_image, bank, &a5_banks[bank]);
+	if (!a5_banks[bank].acked)
+		ret = -EIO;
+out:
+	if (ret)
+		a5_last_error = ret;
+	pr_notice("A5LOGPART: explicit ACK bank=%u generation=%llu status=%d\n",
+		  bank, generation, ret);
+	mutex_unlock(&a5_log_lock);
+	return ret ? ret : count;
+}
+
+static struct kobj_attribute status_attr = __ATTR_RO(status);
+static struct kobj_attribute ack_attr = __ATTR(ack, 0200, NULL, ack_store);
+
+static int a5_panic_mark(struct notifier_block *nb, unsigned long event, void *data)
+{
+	atomic_set(&a5_panicking, 1);
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block a5_panic_nb = {
+	.notifier_call = a5_panic_mark,
+	.priority = INT_MAX,
 };
 
-static int a5_write(struct block_device *bdev, void *buffer,
-                    size_t size, loff_t offset)
+static int a5_reboot_commit(struct notifier_block *nb, unsigned long event, void *data)
 {
- struct bio *bio;
- size_t pos;
- int ret;
- bio = bio_alloc(GFP_NOIO, size / PAGE_SIZE);
- if (!bio)
-  return -ENOMEM;
- bio_set_dev(bio, bdev);
- bio->bi_iter.bi_sector = offset >> 9;
- bio_set_op_attrs(bio, REQ_OP_WRITE, REQ_SYNC | REQ_PREFLUSH | REQ_FUA);
- for (pos = 0; pos < size; pos += PAGE_SIZE) {
-  if (bio_add_page(bio, vmalloc_to_page(buffer + pos), PAGE_SIZE, 0)
-      != PAGE_SIZE) {
-   bio_put(bio);
-   return -EIO;
-  }
- }
- ret = submit_bio_wait(bio);
- bio_put(bio);
- return ret;
+	int ret = a5_snapshot(event == SYS_RESTART ? A5P_RESTART : A5P_SHUTDOWN);
+
+	if (ret)
+		pr_emerg("A5LOGPART: reboot final NOT saved, status=%d; prior evidence retained\n", ret);
+	else
+		pr_notice("A5LOGPART: reboot final durably committed\n");
+	return NOTIFY_DONE;
 }
+
+static struct notifier_block a5_reboot_nb = {
+	.notifier_call = a5_reboot_commit,
+	.priority = INT_MAX,
+};
 
 static int a5_log_thread(void *unused)
 {
- struct block_device *bdev = NULL;
- struct a5_log_header *header;
- struct kmsg_dumper dump = { .active = true };
- void *data, *head;
- dev_t dev;
- size_t len;
- int attempt, ret = 0;
- unsigned int seq;
- loff_t off;
- data = vzalloc(DATA_SIZE);
- head = vzalloc(PAGE_SIZE);
- if (!data || !head) {
-  ret = -ENOMEM;
-  goto out;
- }
- /* Start before device initcalls; wait without blocking driver probing. */
- for (attempt = 0; attempt < 600; attempt++) {
-  dev = name_to_dev_t("PARTLABEL=logdump");
-  if (dev) {
-   bdev = blkdev_get_by_dev(dev, FMODE_WRITE | FMODE_EXCL,
-                            a5_log_thread);
-   if (!IS_ERR(bdev))
-    break;
-   bdev = NULL;
-  }
-  msleep(50);
- }
- if (!bdev) {
-  ret = -ENODEV;
-  goto out;
- }
- /* Refuse any different disk, GPT extent or partition size. */
- if (!bdev->bd_part || strcmp(bdev->bd_disk->disk_name, "mmcblk0") ||
-     bdev->bd_part->start_sect != 1672208 ||
-     part_nr_sects_read(bdev->bd_part) != 131072) {
-  ret = -EINVAL;
-  goto out;
- }
- pr_notice("A5LOGPART v1: logdump tail recorder ready\n");
- for (seq = 1; seq <= 246; seq++) {
-  memset(data, 0, DATA_SIZE);
-  kmsg_dump_rewind(&dump);
-  len = 0;
-  kmsg_dump_get_buffer(&dump, true, data, DATA_SIZE, &len);
-  /* Preserve the first snapshot; keep the latest past the 600s bootguard. */
-  off = LOG_START + (seq == 1 ? 0 : SLOT_SIZE);
-  mutex_lock(&a5_log_commit_lock);
-  if (a5_log_final_committed) {
-   mutex_unlock(&a5_log_commit_lock);
-   break;
-  }
-  ret = a5_write(bdev, data, ALIGN(len, PAGE_SIZE), off + PAGE_SIZE);
-  if (ret) {
-   mutex_unlock(&a5_log_commit_lock);
-   break;
-  }
-  memset(head, 0, PAGE_SIZE);
-  header = head;
-  memcpy(header->magic, "A5LOGPART-v1", 12);
-  header->version = cpu_to_le32(1);
-  header->length = cpu_to_le32(len);
-  header->crc = cpu_to_le32(crc32_le(~0, data, len) ^ ~0);
-  header->sequence = cpu_to_le32(++a5_log_sequence);
-  header->uptime_ns = cpu_to_le64(ktime_get_boottime_ns());
-  ret = a5_write(bdev, head, PAGE_SIZE, off);
-  mutex_unlock(&a5_log_commit_lock);
-  if (ret)
-   break;
-  /* Dense early records, then bounded I/O every 5s until about 11min. */
-  msleep(seq < 120 ? 250 : 5000);
- }
-out:
- if (bdev)
-  blkdev_put(bdev, FMODE_WRITE | FMODE_EXCL);
- vfree(data);
- vfree(head);
- pr_notice("A5LOGPART: recorder exited, status=%d\n", ret);
- return ret;
-}
+	unsigned int seq;
+	int ret;
 
-/* Sleepable bootguard path only: never call from panic/atomic context.
- * Return success only after payload and header writes complete with flush/FUA.
- * The original first snapshot is preserved; the final snapshot uses slot 2.
- */
-int a5_bootlog_commit(void)
-{
- struct block_device *bdev;
- struct a5_log_header *header;
- struct kmsg_dumper dump = { .active = true };
- void *data, *head;
- dev_t dev;
- size_t len = 0;
- int ret;
-
- if (!enabled)
-  return -ENODEV;
- data = vzalloc(DATA_SIZE);
- head = vzalloc(PAGE_SIZE);
- if (!data || !head) {
-  ret = -ENOMEM;
-  goto free;
- }
- dev = name_to_dev_t("PARTLABEL=logdump");
- if (!dev) {
-  ret = -ENODEV;
-  goto free;
- }
- /* Same exclusive holder as the periodic recorder; no other partition. */
- bdev = blkdev_get_by_dev(dev, FMODE_WRITE | FMODE_EXCL,
-                         a5_log_thread);
- if (IS_ERR(bdev)) {
-  ret = PTR_ERR(bdev);
-  goto free;
- }
- if (!bdev->bd_part || strcmp(bdev->bd_disk->disk_name, "mmcblk0") ||
-     bdev->bd_part->start_sect != 1672208 ||
-     part_nr_sects_read(bdev->bd_part) != 131072) {
-  ret = -EINVAL;
-  goto close;
- }
- mutex_lock(&a5_log_commit_lock);
- pr_notice("A5LOGPART: committing final failure snapshot before restart\n");
- kmsg_dump_rewind(&dump);
- if (!kmsg_dump_get_buffer(&dump, true, data, DATA_SIZE, &len) || !len) {
-  ret = -ENODATA;
-  goto unlock;
- }
- ret = a5_write(bdev, data, ALIGN(len, PAGE_SIZE),
-                LOG_START + SLOT_SIZE + PAGE_SIZE);
- if (ret)
-  goto unlock;
- header = head;
- memcpy(header->magic, "A5LOGPART-v1", 12);
- header->version = cpu_to_le32(1);
- header->length = cpu_to_le32(len);
- header->crc = cpu_to_le32(crc32_le(~0, data, len) ^ ~0);
- header->sequence = cpu_to_le32(++a5_log_sequence);
- header->uptime_ns = cpu_to_le64(ktime_get_boottime_ns());
- ret = a5_write(bdev, head, PAGE_SIZE, LOG_START + SLOT_SIZE);
- if (!ret)
-  a5_log_final_committed = true;
-unlock:
- mutex_unlock(&a5_log_commit_lock);
-close:
- blkdev_put(bdev, FMODE_WRITE | FMODE_EXCL);
-free:
- vfree(data);
- vfree(head);
- pr_notice("A5LOGPART: final commit status=%d\n", ret);
- return ret;
+	for (seq = 0; seq < 600; seq++) {
+		ret = a5_snapshot(A5P_PERIODIC);
+		if (ret != -ENODEV && ret != -EBUSY)
+			break;
+		msleep(50);
+	}
+	for (seq = 1; seq <= 246; seq++) {
+		if (READ_ONCE(a5_final_committed))
+			break;
+		ret = a5_snapshot(A5P_PERIODIC);
+		if (ret)
+			pr_err_ratelimited("A5LOGPART: snapshot unavailable status=%d (protected evidence is never overwritten)\n", ret);
+		msleep(seq < 120 && !ret ? 250 : 5000);
+	}
+	pr_notice("A5LOGPART: periodic window ended; reboot/bootguard commit remains armed\n");
+	return 0;
 }
 
 static int __init a5_log_init(void)
 {
- struct task_struct *task;
- if (!enabled)
-  return 0;
- pr_notice("A5LOGPART v1: recorder starting\n");
- task = kthread_run(a5_log_thread, NULL, "a5-bootlog");
- return PTR_ERR_OR_ZERO(task);
+	struct kobject *kobj;
+	struct task_struct *task;
+	int ret;
+
+	if (!enabled)
+		return 0;
+	BUILD_BUG_ON(PAGE_SIZE != A5P_PAGE);
+	BUILD_BUG_ON(sizeof(struct a5p_record) != 80);
+	BUILD_BUG_ON(sizeof(struct a5p_v1) != 40);
+	do {
+		get_random_bytes(a5_boot_id, sizeof(a5_boot_id));
+	} while (a5p_zero(a5_boot_id, sizeof(a5_boot_id)));
+	kobj = kobject_create_and_add("a5_bootlog", kernel_kobj);
+	if (!kobj)
+		return -ENOMEM;
+	ret = sysfs_create_file(kobj, &status_attr.attr);
+	if (ret)
+		goto put;
+	ret = sysfs_create_file(kobj, &ack_attr.attr);
+	if (ret)
+		goto status;
+	ret = atomic_notifier_chain_register(&panic_notifier_list, &a5_panic_nb);
+	if (ret)
+		goto ack;
+	ret = register_reboot_notifier(&a5_reboot_nb);
+	if (ret)
+		goto panic;
+	task = kthread_run(a5_log_thread, NULL, "a5-bootlog");
+	if (!IS_ERR(task))
+		return 0;
+	ret = PTR_ERR(task);
+	unregister_reboot_notifier(&a5_reboot_nb);
+panic:
+	atomic_notifier_chain_unregister(&panic_notifier_list, &a5_panic_nb);
+ack:
+	sysfs_remove_file(kobj, &ack_attr.attr);
+status:
+	sysfs_remove_file(kobj, &status_attr.attr);
+put:
+	kobject_put(kobj);
+	return ret;
 }
 subsys_initcall(a5_log_init);
