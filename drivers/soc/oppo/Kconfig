@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config OPPO_A5_BOOTLOG
+	bool "OPPO A5 protected logdump tail logger"
+	depends on ARM64 && OF && BLOCK && PRINTK
+	select CRC32
+	help
+	  Preserve A5 boot logs in protected per-boot banks at the last 2 MiB
+	  of the geometrically checked logdump partition. Enabled by a5logpart=1.
+	  This driver never restarts the phone or enables automatic rescue.
