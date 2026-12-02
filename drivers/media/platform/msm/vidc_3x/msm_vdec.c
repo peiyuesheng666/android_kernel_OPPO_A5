@@ -19,6 +19,7 @@
 #include "vidc_hfi_api.h"
 #include "msm_vidc_debug.h"
 #include "msm_vidc_dcvs.h"
+#include "pbam00_venus_layout.h"
 
 #define MSM_VDEC_DVC_NAME "msm_vdec_8974"
 #define MIN_NUM_OUTPUT_BUFFERS 4
@@ -617,7 +618,7 @@ static u32 get_frame_size_nv12(int plane,
 
 static u32 get_frame_size_nv12_ubwc(int plane, u32 height, u32 width)
 {
-	return VENUS_BUFFER_SIZE(COLOR_FMT_NV12_UBWC, width, height);
+	return pbam00_nv12_ubwc_size(width, height);
 }
 
 static u32 get_frame_size_compressed(int plane,
