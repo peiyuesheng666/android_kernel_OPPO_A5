@@ -42,3 +42,4 @@
 };
 //#endif /*VENDOR_EDIT*/
 
+#include "oppo-a5-runtime-links.dtsi"

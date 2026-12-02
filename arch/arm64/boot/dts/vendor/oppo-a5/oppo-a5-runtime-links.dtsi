@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* PBAM00 runtime links formerly carried only by tested, patched DTBs.
+ * Keep all phandles symbolic; do not copy historical numeric handles.
+ */
+/ {
+    soc {
+        a5_smsm_ipc: a5-smsm-ipc@b011008 {
+            compatible = "syscon";
+            reg = <0x0b011008 0x4>;
+        };
+
+        a5-smsm {
+            compatible = "qcom,smsm";
+            #address-cells = <1>;
+            #size-cells = <0>;
+            qcom,ipc-1 = <&a5_smsm_ipc 0 13>;
+            qcom,ipc-2 = <&a5_smsm_ipc 0 9>;
+            qcom,ipc-3 = <&a5_smsm_ipc 0 19>;
+
+            /* Outbound apps state only; no unverified remote IRQ subscriber. */
+            a5_smsm_apps: apps@0 {
+                reg = <0>;
+                #qcom,smem-state-cells = <1>;
+            };
+        };
+    };
+};
+
+&{/soc/qcom,wcnss-wlan@0a000000} {
+    qcom,smem-states = <&a5_smsm_apps 10>;
+    qcom,smem-state-names = "tx-enable";
+};
+
+&{/soc/qcom,smem@86300000/qcom,smd-adsp} {
+    qcom,remote-pid = <2>;
+};
+
+&{/soc/qcom,msm-audio-apr} {
+    qcom,subsys-name = "apr_adsp";
+};
+
+&{/soc/qcom,msm-dai-q6} {
+    a5_be_proxy_rx: qcom,msm-dai-q6-be-proxy-rx {
+        compatible = "qcom,msm-dai-q6-dev";
+        qcom,msm-dai-q6-dev-id = <0x2002>;
+    };
+    a5_be_proxy_tx: qcom,msm-dai-q6-be-proxy-tx {
+        compatible = "qcom,msm-dai-q6-dev";
+        qcom,msm-dai-q6-dev-id = <0x2003>;
+    };
+};
