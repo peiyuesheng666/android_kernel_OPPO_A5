@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* PBAM00 normal-boot deadline. Prepare logs, claim once, then commit and
- * request the existing Recovery restart path. Never enabled in Recovery. */
+/* PBAM00 early diagnostics. Legacy a5bootguard= only enables capture.
+ * No boot deadline, recovery cookie, or automatic reboot is installed. */
 #include <linux/a5_bootguard.h>
 #include <linux/export.h>
 #include <linux/init.h>
@@ -11,14 +11,8 @@
 #include <linux/ktime.h>
 #include <linux/sysfs.h>
 #include <linux/kmsg_dump.h>
-#include <linux/kthread.h>
-#include <linux/delay.h>
-#include <linux/reboot.h>
-#include <soc/oppo/boot_mode.h>
-#include "a5_bootguard_policy.h"
 
-static bool capture_enabled, boot_completed, rescue_claimed;
-static unsigned int boot_timeout;
+static bool capture_enabled, boot_completed;
 static DEFINE_MUTEX(guard_lock);
 static unsigned int fde_provision, fde_map;
 static DEFINE_RAW_SPINLOCK(ice_event_lock);
@@ -105,15 +99,8 @@ static void a5_replay_fde(void)
 static int __init a5_guard_setup(char *value)
 {
 	unsigned int seconds;
-	if (!kstrtouint(value, 10, &seconds)) {
-		if (!seconds) {
-			boot_timeout = 0;
-			capture_enabled = false;
-		} else if (seconds >= 30 && seconds <= 600) {
-			boot_timeout = seconds;
-			capture_enabled = true;
-		}
-	}
+	if (!kstrtouint(value, 10, &seconds) && seconds >= 30 && seconds <= 600)
+		capture_enabled = true;
 	return 1;
 }
 __setup("a5bootguard=", a5_guard_setup);
@@ -135,10 +122,6 @@ static ssize_t boot_completed_store(struct kobject *kobj,
 	if (!sysfs_streq(buf, "1"))
 		return -EINVAL;
 	mutex_lock(&guard_lock);
-	if (!a5bg_accept_completion(rescue_claimed)) {
-		mutex_unlock(&guard_lock);
-		return -ESHUTDOWN;
-	}
 	if (!boot_completed) {
 		boot_completed = true;
 		a5_replay_early();
@@ -191,99 +174,10 @@ static void a5_replay_early(void)
 		pr_notice("A5EARLY: %s", a5_early[i]);
 }
 
-/* Match complete command-line words; a suffix must not suppress normal boot. */
-static bool a5_mode_word(const char *word)
-{
-	const char *p = saved_command_line;
-	size_t len = strlen(word);
-
-	while ((p = strstr(p, word))) {
-		if ((p == saved_command_line || p[-1] == ' ') &&
-		    (!p[len] || p[len] == ' '))
-			return true;
-		p += len;
-	}
-	return false;
-}
-
-static int a5_guard_thread(void *unused)
-{
-	bool prepared = false, replayed = false;
-	int ret;
-
-	for (;;) {
-		enum a5bg_action action;
-
-		mutex_lock(&guard_lock);
-		action = a5bg_before_claim(boot_timeout, true, boot_completed,
-					 prepared, ktime_get_boottime_ns());
-		if (action == A5BG_STOP) {
-			mutex_unlock(&guard_lock);
-			return 0;
-		}
-		if (action == A5BG_CLAIM) {
-			/* Completion can cancel during prepare I/O, but not after this
-			 * point. Claiming precedes final logging and its irreversible stop.
-			 */
-			rescue_claimed = true;
-			mutex_unlock(&guard_lock);
-			break;
-		}
-		mutex_unlock(&guard_lock);
-		if (action == A5BG_WAIT) {
-			msleep(500);
-			continue;
-		}
-		if (!replayed) {
-			pr_notice("A5BOOTGUARD: deadline %u seconds; preparing cancellable evidence\n",
-				  boot_timeout);
-			a5_replay_early();
-			a5_replay_fde();
-			a5_replay_ice_timeline();
-			kmsg_dump(KMSG_DUMP_OOPS);
-			replayed = true;
-		}
-		/* No guard_lock across block I/O: a real completion still wins. */
-		ret = a5_bootlog_prepare_failure();
-		if (ret == -ESHUTDOWN)
-			return 0; /* An independent final restart/shutdown is underway. */
-		prepared = !ret;
-		if (ret) {
-			pr_err_ratelimited("A5BOOTGUARD: prepare failed %d; no reset\n", ret);
-			msleep(5000);
-		}
-	}
-
-	/* Never reset on ENOSPC, corruption or incomplete I/O, never auto-ACK.
-	 * The irreversible decision is already claimed; late completion is rejected.
-	 */
-	for (;;) {
-		ret = a5_bootlog_commit();
-		if (a5bg_after_claim(ret) == A5BG_ABORT)
-			return 0;
-		if (a5bg_after_claim(ret) == A5BG_RESTART)
-			break;
-		pr_err_ratelimited("A5BOOTGUARD: final commit failed %d; recovery deferred\n", ret);
-		msleep(5000);
-	}
-	pr_emerg("A5BOOTGUARD: failure evidence durable; requesting Recovery\n");
-	kernel_restart("recovery");
-	/* A returned platform restart is a failure, never report rescue success. */
-	pr_emerg("A5BOOTGUARD: Recovery restart unexpectedly returned\n");
-	return -EIO;
-}
-
 static int __init a5_guard_init(void)
 {
 	struct kobject *kobj;
-	struct task_struct *task;
 	int ret;
-	if (get_boot_mode() != MSM_BOOT_MODE__NORMAL ||
-	    a5_mode_word("androidboot.mode=recovery") ||
-	    a5_mode_word("androidboot.mode=charger")) {
-		capture_enabled = false;
-		boot_timeout = 0;
-	}
 	if (!capture_enabled)
 		return 0;
 	kobj = kobject_create_and_add("a5_bootguard", kernel_kobj);
@@ -294,13 +188,7 @@ static int __init a5_guard_init(void)
 		kobject_put(kobj);
 		return ret;
 	}
-	pr_notice("A5BOOTGUARD: normal-boot deadline=%u seconds\n", boot_timeout);
-	task = kthread_run(a5_guard_thread, NULL, "a5-bootguard");
-	if (IS_ERR(task)) {
-		sysfs_remove_file(kobj, &completed_attr.attr);
-		kobject_put(kobj);
-		return PTR_ERR(task);
-	}
+	pr_notice("A5BOOTLOG: early diagnostic capture enabled\n");
 	return 0;
 }
 subsys_initcall(a5_guard_init);

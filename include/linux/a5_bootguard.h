@@ -8,7 +8,6 @@ enum a5_ice_event {
 	A5_ICE_CMD, A5_ICE_EVENT_COUNT,
 };
 #if IS_REACHABLE(CONFIG_MACH_OPPO_A5)
-int a5_bootlog_prepare_failure(void);
 int a5_bootlog_commit(void);
 void a5_guard_ice_event(enum a5_ice_event event);
 void a5_guard_fde_provision(bool sdcc, bool ufs, bool wrapped, bool stock_pipe);
