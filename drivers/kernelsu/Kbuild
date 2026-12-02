@@ -26,6 +26,7 @@ kernelsu-objs += infra/file_wrapper.o
 kernelsu-objs += infra/event_queue.o
 kernelsu-objs += infra/seccomp_cache.o
 kernelsu-objs += infra/su_mount_ns.o
+kernelsu-objs += infra/a5_mount_compat.o
 kernelsu-objs += infra/symbol_resolver.o
 
 ifneq ($(CONFIG_KSU_DISABLE_MANAGER),y)
@@ -142,6 +143,14 @@ ccflags-y += -DKSU_HAVE_SECCOMP_FILTER_COUNT
 endif
 ifneq ($(shell grep -c 'struct selinux_ss \*ss;' $(srctree)/security/selinux/include/security.h),0)
 ccflags-y += -DKSU_SELINUX_LEGACY_SS
+endif
+
+# A5 4.19 uses the legacy clone/dedupe callbacks and has no io_uring poll.
+ifneq ($(shell grep -c 'int.*iopoll' $(srctree)/include/linux/fs.h),0)
+ccflags-y += -DKSU_HAVE_FOP_IOPOLL
+endif
+ifneq ($(shell grep -c 'remap_file_range' $(srctree)/include/linux/fs.h),0)
+ccflags-y += -DKSU_HAVE_FOP_REMAP
 endif
 
 # preinit runner: a static nolibc binary embedded into kernelsu, see preinit/.

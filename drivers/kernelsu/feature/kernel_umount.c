@@ -41,11 +41,11 @@ static const struct ksu_feature_handler kernel_umount_handler = {
     .set_handler = kernel_umount_feature_set,
 };
 
-extern int path_umount(struct path *path, int flags);
+#include "infra/a5_mount_compat.h"
 
 static void ksu_umount_mnt(const char *mnt, struct path *path, int flags)
 {
-    int err = path_umount(path, flags);
+    int err = ksu_path_umount_compat(path, flags);
     if (err) {
         pr_info("umount %s failed: %d\n", mnt, err);
     }
