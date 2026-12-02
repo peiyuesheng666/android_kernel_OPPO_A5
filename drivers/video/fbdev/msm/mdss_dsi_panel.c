@@ -1103,9 +1103,25 @@ static int mdss_dsi_panel_off(struct mdss_panel_data *pdata)
 
 	if (mdss_oppo_a5_gesture_active() &&
 	    ctrl->pbam00_off_gesture_cmds.cmd_cnt) {
+		static bool response_logged;
+		char before_mode = 0, after_mode = 0;
+		int before_ret = 0, after_ret;
+
+		/* Diagnose once while DSI is still live, before PHY shutdown. */
+		if (!response_logged)
+			before_ret = mdss_dsi_panel_cmd_read(ctrl, 0x0a, 0,
+				NULL, &before_mode, 1);
 		pr_info("pbam00: send incell gesture-off commands\n");
 		mdss_dsi_panel_cmds_send(ctrl, &ctrl->pbam00_off_gesture_cmds,
 			CMD_REQ_COMMIT);
+		if (!response_logged) {
+			after_ret = mdss_dsi_panel_cmd_read(ctrl, 0x0a, 0,
+				NULL, &after_mode, 1);
+			pr_info("pbam00: gesture DCS power response before=%d/0x%02x after=%d/0x%02x\n",
+				before_ret, (unsigned char)before_mode,
+				after_ret, (unsigned char)after_mode);
+			response_logged = true;
+		}
 	} else if (ctrl->off_cmds.cmd_cnt) {
 		mdss_dsi_panel_cmds_send(ctrl, &ctrl->off_cmds, CMD_REQ_COMMIT);
 	}
