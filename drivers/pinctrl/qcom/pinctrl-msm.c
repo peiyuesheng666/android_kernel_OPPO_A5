@@ -543,6 +543,23 @@ static void msm_gpio_dbg_show_one(struct seq_file *s,
 		return;
 
 	g = &pctrl->soc->groups[offset];
+#if IS_ENABLED(CONFIG_MACH_OPPO_A5)
+	/* PBAM00 firmware protects unclaimed TLMM pins (GPIO0 aborts).
+	 * A debug listing must not probe those registers. Report the actual
+	 * unclaimed state and retain register output for consumer-owned pins.
+	 */
+	{
+		u32 project;
+		if (of_machine_is_compatible("qcom,qrd") &&
+		    !of_property_read_u32_index(of_root, "qcom,board-id", 2,
+					       &project) && project == 18031 &&
+		    !gpiochip_is_requested(chip, offset)) {
+			seq_printf(s, " %-8s: unclaimed (registers not read)\n",
+				   g->name);
+			return;
+		}
+	}
+#endif
 	ctl_reg = readl(pctrl->regs + g->ctl_reg);
 	io_reg = readl(pctrl->regs + g->io_reg);
 
