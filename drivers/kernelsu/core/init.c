@@ -164,6 +164,7 @@ int __init kernelsu_init(void)
     ret = ksu_syscall_hook_init();
     if (ret) {
         pr_err("syscall dispatcher unavailable, abort initialization: %d\n", ret);
+        ksu_syscall_hook_exit();
         put_cred(ksu_cred);
         ksu_cred = NULL;
         return ret;

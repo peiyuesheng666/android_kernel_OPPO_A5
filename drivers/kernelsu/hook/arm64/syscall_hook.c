@@ -80,8 +80,19 @@ int ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old)
     if (old)
         WRITE_ONCE(*old, orig);
     ret = patch_syscall_table(nr, fn);
-    if (ret)
+    if (ret) {
+        /* A faulting write can be partial. Restore the previous pointer and
+         * retain tracking if restoration itself fails, so cleanup retries. */
+        if (READ_ONCE(ksu_syscall_table[nr]) != orig && patch_syscall_table(nr, orig)) {
+            pr_crit("syscall %d rollback failed; retaining cleanup record\n", nr);
+            if (!found) {
+                hooked_entries[hooked_count].nr = nr;
+                hooked_entries[hooked_count].orig = orig;
+                hooked_count++;
+            }
+        }
         goto out;
+    }
     if (!found) {
         hooked_entries[hooked_count].nr = nr;
         hooked_entries[hooked_count].orig = orig;
@@ -106,7 +117,11 @@ void ksu_syscall_table_unhook(int nr)
 
     for (i = 0; i < hooked_count; i++) {
         if (hooked_entries[i].nr == nr) {
-            patch_syscall_table(nr, hooked_entries[i].orig);
+            if (patch_syscall_table(nr, hooked_entries[i].orig)) {
+                mutex_unlock(&hooked_entries_lock);
+                pr_err("unhook syscall %d failed; retaining cleanup record\n", nr);
+                return;
+            }
             // Remove entry by swapping with last
             hooked_entries[i] = hooked_entries[--hooked_count];
             mutex_unlock(&hooked_entries_lock);
@@ -234,9 +249,9 @@ int __init ksu_syscall_hook_init(void)
     return 0;
 }
 
-void __exit ksu_syscall_hook_exit(void)
+void ksu_syscall_hook_exit(void)
 {
-    int i;
+    int i, remaining = 0;
 
     if (!ksu_syscall_table)
         goto clear_state;
@@ -249,11 +264,12 @@ void __exit ksu_syscall_hook_exit(void)
         syscall_fn_t orig = hooked_entries[i].orig;
 
         pr_info("restore syscall %d to 0x%lx\n", nr, (unsigned long)orig);
-        if (ksu_patch_text(&ksu_syscall_table[nr], &orig, sizeof(orig), KSU_PATCH_TEXT_FLUSH_DCACHE)) {
-            pr_err("restore syscall %d failed\n", nr);
+        if (patch_syscall_table(nr, orig)) {
+            pr_crit("restore syscall %d failed; handler remains tracked\n", nr);
+            hooked_entries[remaining++] = hooked_entries[i];
         }
     }
-    hooked_count = 0;
+    hooked_count = remaining;
     mutex_unlock(&hooked_entries_lock);
 
 clear_state:
@@ -264,7 +280,10 @@ clear_state:
     memset(syscall_hooks, 0, sizeof(syscall_hooks));
     ksu_dispatcher_nr = -1;
 
-    pr_info("all syscall hooks restored\n");
+    if (remaining)
+        pr_crit("syscall cleanup incomplete: %d handlers remain\n", remaining);
+    else
+        pr_info("all syscall hooks restored\n");
 }
 
 #endif /* __aarch64__ */
