@@ -36,6 +36,8 @@
 struct audit_context;
 struct backing_dev_info;
 struct bio_list;
+struct bpf_local_storage;
+struct bpf_run_ctx;
 struct blk_plug;
 struct cfs_rq;
 struct fs_struct;
@@ -1502,6 +1504,10 @@ struct task_struct {
 #endif
 #ifdef CONFIG_LIVEPATCH
 	int patch_state;
+#endif
+#ifdef CONFIG_BPF_SYSCALL
+	struct bpf_local_storage __rcu *bpf_storage;
+	struct bpf_run_ctx *bpf_ctx;
 #endif
 #ifdef CONFIG_SECURITY
 	/* Used by LSM modules for access restriction: */
