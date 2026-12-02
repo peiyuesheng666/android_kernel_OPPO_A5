@@ -153,6 +153,10 @@ ifneq ($(shell grep -c 'remap_file_range' $(srctree)/include/linux/fs.h),0)
 ccflags-y += -DKSU_HAVE_FOP_REMAP
 endif
 
+ifneq ($(shell grep -c 'handle_inode_event' $(srctree)/include/linux/fsnotify_backend.h),0)
+ccflags-y += -DKSU_HAVE_FSNOTIFY_INODE_EVENT
+endif
+
 # preinit runner: a static nolibc binary embedded into kernelsu, see preinit/.
 # It is built against the installed UAPI headers of the target kernel
 # (CONFIG_HEADERS_INSTALL, enabled by gki_defconfig).

@@ -62,6 +62,7 @@ skipped:
     pr_warn("defer track_throne failed, skipping scan\n");
 }
 
+#ifdef KSU_HAVE_FSNOTIFY_INODE_EVENT
 static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,
                                   const struct qstr *file_name, u32 cookie)
 {
@@ -79,6 +80,23 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct i
 static const struct fsnotify_ops ksu_ops = {
     .handle_inode_event = ksu_handle_inode_event,
 };
+
+#else
+static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode,
+                            u32 mask, const void *data, int data_type,
+                            const unsigned char *file_name, u32 cookie,
+                            struct fsnotify_iter_info *iter_info)
+{
+    if (!file_name || (mask & FS_ISDIR))
+        return 0;
+    if (!strcmp((const char *)file_name, "packages.list")) {
+        pr_info("packages.list detected: %d\n", mask);
+        ksu_defer_track_throne();
+    }
+    return 0;
+}
+static const struct fsnotify_ops ksu_ops = { .handle_event = ksu_handle_event };
+#endif
 
 static int add_mark_on_inode(struct inode *inode, u32 mask, struct fsnotify_mark **out)
 {
