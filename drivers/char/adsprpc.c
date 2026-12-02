@@ -3682,13 +3682,22 @@ static inline int get_cid_from_rpdev(struct rpmsg_device *rpdev)
 	if (err)
 		return -EINVAL;
 
-	if (!strcmp(rpdev->dev.parent->of_node->name, "cdsp"))
+	/* PBAM00 uses SMD edges named qcom,smd-*, rather than GLINK nodes.
+	 * Keep their real remote subsystem identity when binding FastRPC.
+	 */
+	if (!rpdev->dev.parent || !rpdev->dev.parent->of_node)
+		return -EINVAL;
+	if (!strcmp(rpdev->dev.parent->of_node->name, "cdsp") ||
+	    !strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-cdsp"))
 		cid = CDSP_DOMAIN_ID;
-	else if (!strcmp(rpdev->dev.parent->of_node->name, "adsp"))
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "adsp") ||
+		 !strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-adsp"))
 		cid = ADSP_DOMAIN_ID;
-	else if (!strcmp(rpdev->dev.parent->of_node->name, "dsps"))
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "dsps") ||
+		 !strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-dsps"))
 		cid = SDSP_DOMAIN_ID;
-	else if (!strcmp(rpdev->dev.parent->of_node->name, "mdsp"))
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "mdsp") ||
+		 !strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-modem"))
 		cid = MDSP_DOMAIN_ID;
 
 	return cid;
