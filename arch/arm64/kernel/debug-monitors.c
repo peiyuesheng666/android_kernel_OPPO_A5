@@ -24,6 +24,7 @@
 #include <linux/init.h>
 #include <linux/ptrace.h>
 #include <linux/kprobes.h>
+#include <linux/kmsg_dump.h>
 #include <linux/stat.h>
 #include <linux/uaccess.h>
 #include <linux/sched/task_stack.h>
@@ -261,7 +262,26 @@ static int single_step_handler(unsigned long addr, unsigned int esr,
 		 */
 		user_rewind_single_step(current);
 	} else if (!handler_found) {
+#ifdef CONFIG_MACH_OPPO_A5
+		/* Keep the first exception context before a step storm wraps printk.
+		 * This is evidence collection, not a claim that stepping is fixed.
+		 */
+		static atomic_t a5_step_reported = ATOMIC_INIT(0);
+
+		if (atomic_cmpxchg(&a5_step_reported, 0, 1) == 0) {
+			pr_emerg("A5STEPFAULT: cpu=%u pid=%d comm=%s esr=%08x mdscr=%08x pc=%px (%pS) lr=%px pstate=%llx\n",
+				 raw_smp_processor_id(), current->pid, current->comm,
+				 esr, mdscr_read(), (void *)regs->pc,
+				 (void *)regs->pc, (void *)regs->regs[30],
+				 (unsigned long long)regs->pstate);
+			show_regs(regs);
+			dump_stack();
+			kmsg_dump(KMSG_DUMP_OOPS);
+		}
+		pr_warn_ratelimited("Unexpected kernel single-step exception at EL1\n");
+#else
 		pr_warn("Unexpected kernel single-step exception at EL1\n");
+#endif
 		/*
 		 * Re-enable stepping since we know that we will be
 		 * returning to regs.
