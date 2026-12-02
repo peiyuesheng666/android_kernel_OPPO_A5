@@ -2108,6 +2108,32 @@ end:
 static int cam_smmu_populate_sids(struct device *dev,
 	struct cam_context_bank_info *cb)
 {
+#ifdef CONFIG_MACH_OPPO_A5
+	struct of_phandle_args args;
+	int count, i, rc;
+
+	/* A.35 has two argument cells on the IOMMU provider, not this CB. */
+	count = of_count_phandle_with_args(dev->of_node, "iommus",
+					 "#iommu-cells");
+	if (count <= 0 || count > ARRAY_SIZE(cb->sids))
+		return count < 0 ? count : -EINVAL;
+	for (i = 0; i < count; i++) {
+		rc = of_parse_phandle_with_args(dev->of_node, "iommus",
+					"#iommu-cells", i, &args);
+		if (rc)
+			return rc;
+		if (args.args_count < 1) {
+			of_node_put(args.np);
+			return -EINVAL;
+		}
+		cb->sids[i] = args.args[0];
+		of_node_put(args.np);
+	}
+	dev_info(dev, "A5 camera %s parsed %d bounded stream IDs\n",
+		 cb->name, count);
+	return 0;
+#else
+
 	int i, j, rc = 0;
 	unsigned int cnt = 0, iommu_cells_cnt = 0;
 	const void *property;
@@ -2130,6 +2156,7 @@ static int cam_smmu_populate_sids(struct device *dev,
 			cnt, cb->name, j, cb->sids[j]);
 	}
 	return rc;
+#endif
 }
 
 static int cam_alloc_smmu_context_banks(struct device *dev)

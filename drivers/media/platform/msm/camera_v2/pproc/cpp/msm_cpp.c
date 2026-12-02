@@ -1077,6 +1077,7 @@ static int cpp_init_hardware(struct cpp_device *cpp_dev)
 {
 	int rc = 0;
 	uint32_t vbif_version;
+	bool irq_registered = false;
 
 	cpp_dev->turbo_vote = false;
 	cpp_dev->fault_status = CPP_IOMMU_FAULT_NONE;
@@ -1117,6 +1118,7 @@ static int cpp_init_hardware(struct cpp_device *cpp_dev)
 			pr_err("%s: irq request fail\n", __func__);
 			goto req_irq_fail;
 		}
+		irq_registered = true;
 		rc = msm_cam_buf_mgr_register_ops(&cpp_dev->buf_mgr_ops);
 		if (rc < 0) {
 			pr_err("buf mngr req ops failed\n");
@@ -1177,7 +1179,8 @@ static int cpp_init_hardware(struct cpp_device *cpp_dev)
 
 pwr_collapse_reset:
 	msm_cpp_update_gdscr_status(cpp_dev, false);
-	msm_camera_unregister_irq(cpp_dev->pdev, cpp_dev->irq, cpp_dev);
+	if (irq_registered)
+		msm_camera_unregister_irq(cpp_dev->pdev, cpp_dev->irq, cpp_dev);
 req_irq_fail:
 	if (cam_config_ahb_clk(NULL, 0, CAM_AHB_CLIENT_CPP,
 		CAM_AHB_SUSPEND_VOTE) < 0)
@@ -4574,6 +4577,8 @@ static int cpp_probe(struct platform_device *pdev)
 	struct cpp_device *cpp_dev;
 	int rc = 0;
 	int i = 0;
+	bool entity_initialized = false;
+	bool subdev_registered = false;
 
 	CPP_DBG("E");
 
@@ -4698,10 +4703,16 @@ static int cpp_probe(struct platform_device *pdev)
 		goto bus_de_init;
 
 	media_entity_pads_init(&cpp_dev->msm_sd.sd.entity, 0, NULL);
+	entity_initialized = true;
 	cpp_dev->msm_sd.sd.entity.group_id = MSM_CAMERA_SUBDEV_CPP;
 	cpp_dev->msm_sd.sd.entity.name = pdev->name;
 	cpp_dev->msm_sd.close_seq = MSM_SD_CLOSE_3RD_CATEGORY;
-	msm_sd_register(&cpp_dev->msm_sd);
+	rc = msm_sd_register(&cpp_dev->msm_sd);
+	if (rc < 0) {
+		cpp_release_hardware(cpp_dev);
+		goto bus_de_init;
+	}
+	subdev_registered = true;
 	msm_cam_copy_v4l2_subdev_fops(&msm_cpp_v4l2_subdev_fops);
 	msm_cpp_v4l2_subdev_fops.unlocked_ioctl = msm_cpp_subdev_fops_ioctl;
 #ifdef CONFIG_COMPAT
@@ -4762,8 +4773,10 @@ bus_de_init:
 	else
 		msm_isp_deinit_bandwidth_mgr(ISP_CPP);
 cpp_probe_init_error:
-	media_entity_cleanup(&cpp_dev->msm_sd.sd.entity);
-	msm_sd_unregister(&cpp_dev->msm_sd);
+	if (subdev_registered)
+		msm_sd_unregister(&cpp_dev->msm_sd);
+	if (entity_initialized)
+		media_entity_cleanup(&cpp_dev->msm_sd.sd.entity);
 get_reset_err:
 	reset_control_put(cpp_dev->micro_iface_reset);
 get_reg_err:

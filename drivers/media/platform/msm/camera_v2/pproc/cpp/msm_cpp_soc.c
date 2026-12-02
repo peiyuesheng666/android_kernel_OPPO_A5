@@ -15,7 +15,9 @@
 
 #include <linux/clk.h>
 #include <linux/clk/qcom.h>
-//#include <linux/clk/msm-clk-provider.h>
+#ifdef CONFIG_MACH_OPPO_A5
+#include <linux/clk/msm-clk-provider.h>
+#endif
 #include <linux/delay.h>
 #include <media/msmb_pproc.h>
 #include "msm_cpp.h"
@@ -84,6 +86,41 @@ int msm_cpp_get_regulator_index(struct cpp_device *cpp_dev,
 	}
 	return -EINVAL;
 }
+
+#ifdef CONFIG_MACH_OPPO_A5
+static int cpp_get_clk_freq_tbl_a5(struct clk *clk, struct cpp_hw_info *hw_info,
+	uint32_t min_clk_rate)
+{
+	uint32_t i;
+	uint32_t idx = 0;
+	signed long freq_tbl_entry = 0;
+
+	if ((clk == NULL) || (hw_info == NULL) || (clk->ops == NULL) ||
+		(clk->ops->list_rate == NULL)) {
+		pr_err("Bad parameter\n");
+		return -EINVAL;
+	}
+
+	for (i = 0; i < MAX_FREQ_TBL; i++) {
+		freq_tbl_entry = clk->ops->list_rate(clk, i);
+		pr_debug("entry=%ld\n", freq_tbl_entry);
+		if (freq_tbl_entry >= 0) {
+			if (freq_tbl_entry >= min_clk_rate) {
+				hw_info->freq_tbl[idx++] = freq_tbl_entry;
+				pr_debug("tbl[%d]=%ld\n", idx-1,
+					freq_tbl_entry);
+			}
+		} else {
+			pr_debug("freq table returned invalid entry/end %ld\n",
+				freq_tbl_entry);
+			break;
+		}
+	}
+	pr_debug("%s: idx %d", __func__, idx);
+	hw_info->freq_tbl_count = idx;
+	return 0;
+}
+#endif
 
 static int cpp_get_clk_freq_tbl_dt(struct cpp_device *cpp_dev)
 {
@@ -195,6 +232,15 @@ int msm_update_freq_tbl(struct cpp_device *cpp_dev)
 		rc = msm_cpp_core_clk_idx;
 		return rc;
 	}
+#ifdef CONFIG_MACH_OPPO_A5
+	/* A.35 enumerated actual legacy provider rates, without a DT table. */
+	if (!of_find_property(cpp_dev->pdev->dev.of_node,
+			      "qcom,src-clock-rates", NULL))
+		rc = cpp_get_clk_freq_tbl_a5(
+			cpp_dev->cpp_clk[msm_cpp_core_clk_idx],
+			&cpp_dev->hw_info, cpp_dev->min_clk_rate);
+	else
+#endif
 	rc = cpp_get_clk_freq_tbl_dt(cpp_dev);
 	if (rc < 0)  {
 		pr_err("%s: fail to get frequency table\n", __func__);
