@@ -4220,17 +4220,6 @@ enum {
 	BPF_F_BPRM_SECUREEXEC	= (1ULL << 0),
 };
 
-/* Flags and return values for BPF_FUNC_check_mtu helper. */
-enum bpf_check_mtu_flags {
-	BPF_MTU_CHK_SEGS = (1U << 0),
-};
-
-enum bpf_check_mtu_ret {
-	BPF_MTU_CHK_RET_SUCCESS,
-	BPF_MTU_CHK_RET_FRAG_NEEDED,
-	BPF_MTU_CHK_RET_SEGS_TOOBIG,
-};
-
 /* BPF_FUNC_skb_store_bytes flags. */
 enum {
 	BPF_F_RECOMPUTE_CSUM		= (1ULL << 0),
