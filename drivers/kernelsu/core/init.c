@@ -160,7 +160,17 @@ int __init kernelsu_init(void)
         ksu_spoof_version(spoof_release, spoof_version);
     }
 
+#ifdef __aarch64__
+    ret = ksu_syscall_hook_init();
+    if (ret) {
+        pr_err("syscall dispatcher unavailable, abort initialization: %d\n", ret);
+        put_cred(ksu_cred);
+        ksu_cred = NULL;
+        return ret;
+    }
+#else
     ksu_syscall_hook_init();
+#endif
 
     ksu_feature_init();
     ksu_sulog_init();

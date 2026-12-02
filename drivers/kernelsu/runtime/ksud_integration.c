@@ -661,8 +661,21 @@ void __init ksu_ksud_init()
 {
     int ret;
 
+#ifdef __aarch64__
+    ret = ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
+    if (ret) {
+        pr_err("ksud: init.rc read hook failed: %d\n", ret);
+    } else {
+        ret = ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
+        if (ret) {
+            pr_err("ksud: init.rc fstat hook failed: %d; rolling back read hook\n", ret);
+            ksu_syscall_table_unhook(__NR_read);
+        }
+    }
+#else
     ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
     ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
+#endif
 
     ret = register_kprobe(&input_event_kp);
     pr_info("ksud: input_event_kp: %d\n", ret);

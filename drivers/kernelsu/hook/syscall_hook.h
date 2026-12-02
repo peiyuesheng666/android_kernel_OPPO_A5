@@ -39,7 +39,11 @@ bool ksu_has_syscall_hook(int nr);
 // Saves the original handler to *@old (if non-NULL) and records the entry
 // for restoration at module exit. Use this for boot-time hooks that replace
 // a real syscall entry (e.g. ksud hooking __NR_execve/__NR_read/__NR_fstat).
+#ifdef __aarch64__
+int ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old);
+#else
 void ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old);
+#endif
 
 // Restore syscall_table[@nr] to its original value recorded by
 // ksu_syscall_table_hook(), and remove the entry from the tracking list.
@@ -47,7 +51,11 @@ void ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old);
 // (e.g. ksud unhooking __NR_read after init.rc injection is done).
 void ksu_syscall_table_unhook(int nr);
 
+#ifdef __aarch64__
+int ksu_syscall_hook_init(void);
+#else
 void ksu_syscall_hook_init(void);
+#endif
 void ksu_syscall_hook_exit(void);
 
 #endif
