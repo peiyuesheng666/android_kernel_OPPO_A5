@@ -256,7 +256,13 @@ static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 		level = clamp(level, 0, 2047);
 		if (level && level < 20)
 			level = 20;
-		pbam00_bl_payload[1] = (level >> 8) & 0x07;
+		/* BOE LSI7AT0 init uses 51 ff f0: 12 bits, left aligned.
+		 * Keep Android's existing 0..2047 scale and map the full range.
+		 */
+		if (!strcmp(pinfo->panel_name,
+			    "boe lsi7at0 720p video mode dsi panel"))
+			level = DIV_ROUND_CLOSEST(level * 4095, 2047) << 4;
+		pbam00_bl_payload[1] = (level >> 8) & 0xff;
 		pbam00_bl_payload[2] = level & 0xff;
 	} else {
 		led_pwm1[1] = (unsigned char)level;
