@@ -1052,6 +1052,17 @@ static int diag_rpmsg_probe(struct rpmsg_device *rpdev)
 		peripheral = PERIPHERAL_MODEM;
 	else if (!strcmp(rpdev->dev.parent->of_node->name, "adsp"))
 		peripheral = PERIPHERAL_LPASS;
+#ifdef CONFIG_MACH_OPPO_A5
+	/* PBAM00 uses the legacy SMD edge node names, including for DIAG.
+	 * Match the real peripheral so its control packets reach diagfwd.
+	 */
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-adsp"))
+		peripheral = PERIPHERAL_LPASS;
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-modem"))
+		peripheral = PERIPHERAL_MODEM;
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-wcnss"))
+		peripheral = PERIPHERAL_WCNSS;
+#endif
 
 	rpmsg_info = diag_get_rpmsg_ptr(rpdev->id.name, peripheral);
 	if (rpmsg_info) {
@@ -1083,6 +1094,17 @@ static void diag_rpmsg_remove(struct rpmsg_device *rpdev)
 		peripheral = PERIPHERAL_MODEM;
 	else if (!strcmp(rpdev->dev.parent->of_node->name, "adsp"))
 		peripheral = PERIPHERAL_LPASS;
+#ifdef CONFIG_MACH_OPPO_A5
+	/* PBAM00 uses the legacy SMD edge node names, including for DIAG.
+	 * Match the real peripheral so its control packets reach diagfwd.
+	 */
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-adsp"))
+		peripheral = PERIPHERAL_LPASS;
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-modem"))
+		peripheral = PERIPHERAL_MODEM;
+	else if (!strcmp(rpdev->dev.parent->of_node->name, "qcom,smd-wcnss"))
+		peripheral = PERIPHERAL_WCNSS;
+#endif
 
 	rpmsg_info = diag_get_rpmsg_ptr(rpdev->id.name, peripheral);
 	if (rpmsg_info) {
