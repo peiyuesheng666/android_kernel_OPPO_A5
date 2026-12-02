@@ -174,7 +174,7 @@ dtbs_install:
 Image-dtb: vmlinux scripts dtbs
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
-Image.gz-dtb: vmlinux scripts dtbs Image.gz
+Image.gz-dtb: vmlinux scripts Image.gz vendor/oppo-a5/sdm450-pmi632.dtb
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
 PHONY += vdso_install
