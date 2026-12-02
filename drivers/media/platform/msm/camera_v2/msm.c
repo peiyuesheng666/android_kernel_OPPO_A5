@@ -429,6 +429,22 @@ int msm_sd_register(struct msm_sd_subdev *msm_subdev)
 	if (WARN_ON(!msm_v4l2_dev) || WARN_ON(!msm_v4l2_dev->dev))
 		return -EIO;
 
+#if defined(CONFIG_MEDIA_CONTROLLER)
+	/* A.35 userspace matches media_entity_desc.type, not group_id.
+	 * Keep the driver's internal group IDs and expose the original function
+	 * IDs, including OPPO's CSID/buffer-manager slot swap.
+	 */
+	if (msm_subdev->sd.entity.group_id <= MSM_CAMERA_SUBDEV_LASER_LED) {
+		u32 function = msm_subdev->sd.entity.group_id;
+
+		if (function == MSM_CAMERA_SUBDEV_CSID)
+			function = 13;
+		else if (function == MSM_CAMERA_SUBDEV_BUF_MNGR)
+			function = 1;
+		msm_subdev->sd.entity.function = MSM_CAMERA_SUBDEV_BASE + function;
+	}
+#endif
+
 	mutex_lock(&ordered_sd_mtx);
 	msm_add_sd_in_position(msm_subdev, &ordered_sd_list);
 	mutex_unlock(&ordered_sd_mtx);
