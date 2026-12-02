@@ -75,6 +75,8 @@ struct smd_pkt_dev {
 	const char *dev_name;
 	const char *ch_name;
 	const char *edge;
+	bool pbam00_bt;
+	bool discard_partial_rx;
 	int open_tout;
 	struct sk_buff *rskb;
 	unsigned char *rdata;
@@ -305,6 +307,30 @@ static long smd_pkt_ioctl(struct file *file, unsigned int cmd,
 	}
 
 	switch (cmd) {
+	case TCFLSH:
+		if (!smd_pkt_devp->pbam00_bt) {
+			ret = -ENOIOCTLCMD;
+			break;
+		}
+		if (arg != TCIFLUSH && arg != TCOFLUSH && arg != TCIOFLUSH) {
+			ret = -EINVAL;
+			break;
+		}
+		if (arg != TCOFLUSH) {
+			spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
+			skb_queue_purge(&smd_pkt_devp->queue);
+			/* A read may already be copying its current fragment. Defer
+			 * freeing that skb to the next read, before another byte can
+			 * be consumed. This avoids racing copy_to_user().
+			 */
+			smd_pkt_devp->discard_partial_rx = true;
+			spin_unlock_irqrestore(&smd_pkt_devp->queue_lock, flags);
+		}
+		/* Writes submit synchronously through rpmsg_send under lock;
+		 * there is no local pending TX queue to discard.
+		 */
+		ret = 0;
+		break;
 	case TIOCMGET:
 		resetsigs = 0;
 		spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
@@ -382,6 +408,14 @@ ssize_t smd_pkt_read(struct file *file,
 			smd_pkt_devp->rdata_len, count);
 
 	spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
+
+	if (smd_pkt_devp->discard_partial_rx) {
+		kfree_skb(smd_pkt_devp->rskb);
+		smd_pkt_devp->rskb = NULL;
+		smd_pkt_devp->rdata = NULL;
+		smd_pkt_devp->rdata_len = 0;
+		smd_pkt_devp->discard_partial_rx = false;
+	}
 
 	/* Wait for data in the queue */
 	if (skb_queue_empty(&smd_pkt_devp->queue) && !smd_pkt_devp->rskb) {
@@ -751,6 +785,7 @@ static int smd_pkt_parse_devicetree(struct device_node *np,
 			"smd3" : "smd2";
 		/* The Bluetooth MCT reader consumes header and payload separately. */
 		smd_pkt_devp->fragmented_read = true;
+		smd_pkt_devp->pbam00_bt = true;
 		return 0;
 	}
 
