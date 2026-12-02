@@ -228,6 +228,14 @@ static int a5_guard_thread(void *unused)
 			a5_replay_fde();
 			a5_replay_ice_timeline();
 			kmsg_dump(KMSG_DUMP_OOPS);
+			/* Do not reset before the log partition commit completes.
+			 * Retain the running kernel and retry if storage is unavailable.
+			 * Hardware resets/panics cannot use this sleepable path.
+			 */
+			while ((ret = a5_bootlog_commit())) {
+				pr_emerg("A5BOOTGUARD: log commit failed (%d); recovery reset deferred\n", ret);
+				msleep(5000);
+			}
 			/* Avoid waiting on suspended or wedged device drivers. */
 			if (armed)
 				emergency_restart();
