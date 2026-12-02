@@ -383,12 +383,113 @@ done:
 	return ret;
 }
 
+/* Only the A5 project selects this owner; other machine paths stay intact. */
+static bool a5_spk_pa_is_device(void)
+{
+	u32 project;
+
+	return IS_ENABLED(CONFIG_MACH_OPPO_A5) && of_root &&
+		!of_property_read_u32_index(of_root, "qcom,board-id", 2,
+					   &project) && project == 18031;
+}
+
+static int a5_spk_pa_apply_locked(struct msm_asoc_mach_data *pdata)
+{
+	bool enable = pdata->a5_spk_route_enabled &&
+		pdata->a5_spk_dapm_powered;
+	int level;
+
+	/* Verify the line even for an unchanged request: cached intent is not HW. */
+	level = gpio_get_value_cansleep(pdata->spk_ext_pa_gpio);
+	if (level < 0)
+		goto error;
+	if (pdata->a5_spk_hw_enabled != enable || !!level != enable) {
+		gpio_set_value_cansleep(pdata->spk_ext_pa_gpio, enable);
+		level = gpio_get_value_cansleep(pdata->spk_ext_pa_gpio);
+		if (level < 0)
+			goto error;
+		if (!!level != enable) {
+			level = -EIO;
+			goto error;
+		}
+	}
+	pdata->a5_spk_hw_enabled = enable;
+	pr_info("a5_spk_pa: route=%d dapm=%d hw=%d gpio=%d level=%d\n",
+		pdata->a5_spk_route_enabled, pdata->a5_spk_dapm_powered,
+		pdata->a5_spk_hw_enabled, pdata->spk_ext_pa_gpio, level);
+	return 0;
+
+error:
+	pdata->a5_spk_hw_enabled = -1;
+	pr_err("a5_spk_pa: route=%d dapm=%d target=%d gpio=%d error=%d\n",
+	       pdata->a5_spk_route_enabled, pdata->a5_spk_dapm_powered,
+	       enable, pdata->spk_ext_pa_gpio, level);
+	return level;
+}
+
+static int a5_spk_pa_set_request(struct msm_asoc_mach_data *pdata,
+				 bool route, bool enable)
+{
+	bool *request;
+	int changed, ret;
+
+	mutex_lock(&pdata->a5_spk_pa_lock);
+	request = route ? &pdata->a5_spk_route_enabled :
+		&pdata->a5_spk_dapm_powered;
+	changed = *request != enable;
+	*request = enable;
+	ret = a5_spk_pa_apply_locked(pdata);
+	mutex_unlock(&pdata->a5_spk_pa_lock);
+	return ret < 0 ? ret : changed;
+}
+
+static void a5_spk_pa_release(void *data)
+{
+	struct msm_asoc_mach_data *pdata = data;
+
+	mutex_lock(&pdata->a5_spk_pa_lock);
+	pdata->a5_spk_route_enabled = false;
+	pdata->a5_spk_dapm_powered = false;
+	a5_spk_pa_apply_locked(pdata);
+	mutex_unlock(&pdata->a5_spk_pa_lock);
+}
+
+static int a5_spk_pa_init(struct platform_device *pdev,
+			  struct msm_asoc_mach_data *pdata)
+{
+	int gpio, ret;
+
+	gpio = of_get_named_gpio(pdev->dev.of_node, "oppo-spk-pa-en", 0);
+	if (gpio < 0)
+		return gpio;
+	if (!gpio_is_valid(gpio))
+		return -EINVAL;
+
+	/* Claim once during probe; mixer/DAPM must never request or reset it. */
+	ret = devm_gpio_request_one(&pdev->dev, gpio, GPIOF_OUT_INIT_LOW,
+				    "a5-speaker-pa");
+	if (ret)
+		return ret;
+	pdata->spk_ext_pa_gpio = gpio;
+	mutex_init(&pdata->a5_spk_pa_lock);
+	pdata->a5_spk_hw_enabled = -1;
+	mutex_lock(&pdata->a5_spk_pa_lock);
+	ret = a5_spk_pa_apply_locked(pdata);
+	mutex_unlock(&pdata->a5_spk_pa_lock);
+	if (ret)
+		return ret;
+	return devm_add_action_or_reset(&pdev->dev, a5_spk_pa_release, pdata);
+}
+
 int is_ext_spk_gpio_support(struct platform_device *pdev,
 			struct msm_asoc_mach_data *pdata)
 {
 	const char *spk_ext_pa = "qcom,msm-spk-ext-pa";
 
 	pr_debug("%s:Enter\n", __func__);
+
+	if (pdata->a5_spk_pa)
+		return a5_spk_pa_init(pdev, pdata);
 
 	pdata->spk_ext_pa_gpio = of_get_named_gpio(pdev->dev.of_node,
 				spk_ext_pa, 0);
@@ -429,6 +530,13 @@ static int enable_spk_ext_pa(struct snd_soc_component *component, int enable)
 	struct snd_soc_card *card = component->card;
     struct msm_asoc_mach_data *pdata = snd_soc_card_get_drvdata(card);
     int is_mido = (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO);
+
+	if (pdata->a5_spk_pa) {
+		int ret = a5_spk_pa_set_request(pdata, false, !!enable);
+
+		/* DAPM callbacks return zero on success, unlike mixer put(). */
+		return ret < 0 ? ret : 0;
+	}
 
     if (!gpio_is_valid(pdata->spk_ext_pa_gpio)) {
         pr_err("%s: Invalid gpio: %d\n", __func__,
@@ -1347,6 +1455,16 @@ static int oppo_pa_apply(int idx, int enable)
 static int oppo_spk_switch_get(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
+	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct msm_asoc_mach_data *pdata =
+		snd_soc_card_get_drvdata(component->card);
+
+	if (pdata->a5_spk_pa) {
+		mutex_lock(&pdata->a5_spk_pa_lock);
+		ucontrol->value.enumerated.item[0] = pdata->a5_spk_route_enabled;
+		mutex_unlock(&pdata->a5_spk_pa_lock);
+		return 0;
+	}
 	ucontrol->value.integer.value[0] = oppo_pa_gpios[0].state > 0;
 	return 0;
 }
@@ -1354,6 +1472,16 @@ static int oppo_spk_switch_get(struct snd_kcontrol *kcontrol,
 static int oppo_spk_switch_put(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
+	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct msm_asoc_mach_data *pdata =
+		snd_soc_card_get_drvdata(component->card);
+
+	if (pdata->a5_spk_pa) {
+		if (ucontrol->value.enumerated.item[0] > 1)
+			return -EINVAL;
+		return a5_spk_pa_set_request(pdata, true,
+				!!ucontrol->value.enumerated.item[0]);
+	}
 	oppo_pa_apply(0, ucontrol->value.integer.value[0]);
 	return 0;
 }
@@ -2057,6 +2185,25 @@ static int msm_audrx_init(struct snd_soc_pcm_runtime *rtd)
 	snd_soc_dapm_ignore_suspend(dapm, "EAR");
 	snd_soc_dapm_ignore_suspend(dapm, "HEADPHONE");
 	snd_soc_dapm_ignore_suspend(dapm, "SPK_OUT");
+	if (pdata->a5_spk_pa) {
+#if !IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
+		static const struct snd_soc_dapm_route a5_spk_route[] = {
+			{ "Ext Spk", NULL, "LINEOUT PA" },
+		};
+
+		/* A5 must not depend on another board's build option for this edge. */
+		ret = snd_soc_dapm_add_routes(dapm, a5_spk_route,
+					      ARRAY_SIZE(a5_spk_route));
+		if (ret)
+			return ret;
+#endif
+		ret = snd_soc_dapm_ignore_suspend(dapm, "LINEOUT");
+		if (ret)
+			return ret;
+		ret = snd_soc_dapm_ignore_suspend(dapm, "Ext Spk");
+		if (ret)
+			return ret;
+	}
 	snd_soc_dapm_ignore_suspend(dapm, "AMIC1");
 	snd_soc_dapm_ignore_suspend(dapm, "AMIC2");
 	snd_soc_dapm_ignore_suspend(dapm, "AMIC3");
@@ -2066,8 +2213,10 @@ static int msm_audrx_init(struct snd_soc_pcm_runtime *rtd)
 	snd_soc_dapm_ignore_suspend(dapm, "DMIC1");
 	snd_soc_dapm_ignore_suspend(dapm, "DMIC2");
 	snd_soc_dapm_ignore_suspend(dapm, "WSA_SPK OUT");
-	snd_soc_dapm_ignore_suspend(dapm, "LINEOUT");
-	snd_soc_dapm_ignore_suspend(dapm, "Ext Spk");
+	if (!pdata->a5_spk_pa) {
+		snd_soc_dapm_ignore_suspend(dapm, "LINEOUT");
+		snd_soc_dapm_ignore_suspend(dapm, "Ext Spk");
+	}
 
 	snd_soc_dapm_sync(dapm);
 
@@ -3868,6 +4017,7 @@ static int msm8952_asoc_machine_probe(struct platform_device *pdev)
 				GFP_KERNEL);
 	if (!pdata)
 		return -ENOMEM;
+	pdata->a5_spk_pa = a5_spk_pa_is_device();
 
 	match = of_match_node(msm8952_asoc_machine_of_match,
 			      pdev->dev.of_node);
@@ -4085,9 +4235,12 @@ parse_mclk_freq:
 					"qcom,cdc-dmic-gpios", 0);
 
 	ret = is_ext_spk_gpio_support(pdev, pdata);
-	if (ret < 0)
-		pr_err("%s:  doesn't support external speaker pa\n",
-				__func__);
+	if (ret < 0) {
+		pr_err("%s: doesn't support external speaker pa: %d\n",
+		       __func__, ret);
+		if (pdata->a5_spk_pa)
+			goto err;
+	}
 
 	pdata->comp_gpio_p = of_parse_phandle(pdev->dev.of_node,
 					"qcom,cdc-comp-gpios", 0);
@@ -4215,7 +4368,9 @@ err:
 		}
 	}
 err1:
-	devm_kfree(&pdev->dev, pdata);
+	/* A5 PA cleanup retains pdata until devres unwinds in reverse order. */
+	if (!pdata->a5_spk_pa)
+		devm_kfree(&pdev->dev, pdata);
 	return ret;
 }
 
