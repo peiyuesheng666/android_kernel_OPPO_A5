@@ -705,19 +705,66 @@ ATTRIBUTE_GROUPS(smd_pkt_device);
  *
  * Return:      0 on success, standard Linux error codes on error.
  */
+/* PBAM00 keeps the A.35 DTB. Its legacy SMD bindings describe the
+ * same real WCNSS RPMSG endpoints, but use remote/port-name properties.
+ */
+static bool smd_pkt_is_pbam00(void)
+{
+	u32 project;
+
+	return of_machine_is_compatible("qcom,qrd") &&
+		!of_property_read_u32_index(of_root, "qcom,board-id", 2,
+					 &project) && project == 18031;
+}
+
+static bool smd_pkt_is_pbam00_bt(struct device_node *np)
+{
+	const char *name, *remote;
+	int alias;
+
+	if (!smd_pkt_is_pbam00() ||
+	    of_property_read_string(np, "qcom,smdtty-port-name", &name) ||
+	    of_property_read_string(np, "qcom,smdtty-remote", &remote) ||
+	    strcmp(remote, "wcnss"))
+		return false;
+	alias = of_alias_get_id(np, "smd");
+	return (!strcmp(name, "APPS_RIVA_BT_CMD") && alias == 3) ||
+	       (!strcmp(name, "APPS_RIVA_BT_ACL") && alias == 2);
+}
+
 static int smd_pkt_parse_devicetree(struct device_node *np,
 					struct smd_pkt_dev *smd_pkt_devp)
 {
 	char *key;
 	int ret;
 
-	key = "qcom,smdpkt-edge";
+	if (smd_pkt_is_pbam00_bt(np)) {
+		ret = of_property_read_string(np, "qcom,smdtty-remote",
+					      &smd_pkt_devp->edge);
+		if (ret)
+			return ret;
+		ret = of_property_read_string(np, "qcom,smdtty-port-name",
+					      &smd_pkt_devp->ch_name);
+		if (ret)
+			return ret;
+		smd_pkt_devp->dev_name = of_alias_get_id(np, "smd") == 3 ?
+			"smd3" : "smd2";
+		/* The Bluetooth MCT reader consumes header and payload separately. */
+		smd_pkt_devp->fragmented_read = true;
+		return 0;
+	}
+
+	key = smd_pkt_is_pbam00() &&
+		!of_find_property(np, "qcom,smdpkt-edge", NULL) ?
+		"qcom,smdpkt-remote" : "qcom,smdpkt-edge";
 
 	ret = of_property_read_string(np, key, &smd_pkt_devp->edge);
 	if (ret < 0)
 		goto error;
 
-	key = "qcom,smdpkt-ch-name";
+	key = smd_pkt_is_pbam00() &&
+		!of_find_property(np, "qcom,smdpkt-ch-name", NULL) ?
+		"qcom,smdpkt-port-name" : "qcom,smdpkt-ch-name";
 
 	ret = of_property_read_string(np, key, &smd_pkt_devp->ch_name);
 	if (ret < 0)
@@ -898,15 +945,21 @@ static void smd_pkt_deinit(void)
 static int msm_smd_pkt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct device_node *cn;
+	struct device_node *cn, *legacy_tty = NULL;
 	int ret;
 
+	if (smd_pkt_is_pbam00())
+		legacy_tty = of_find_node_by_path("/soc/qcom,smdtty");
 	num_smd_pkt_devs = of_get_child_count(dev->of_node);
+	for_each_child_of_node(legacy_tty, cn)
+		if (smd_pkt_is_pbam00_bt(cn))
+			num_smd_pkt_devs++;
 	ret = alloc_chrdev_region(&smd_pkt_major, 0, num_smd_pkt_devs,
 					"smdpkt");
 
 	if (ret < 0) {
 		SMD_PKT_ERR("alloc_chrdev_region failed ret:%d\n", ret);
+		of_node_put(legacy_tty);
 		return ret;
 	}
 
@@ -919,11 +972,18 @@ static int msm_smd_pkt_probe(struct platform_device *pdev)
 
 	for_each_child_of_node(dev->of_node, cn)
 		smd_pkt_create_device(dev, cn);
+	for_each_child_of_node(legacy_tty, cn)
+		if (smd_pkt_is_pbam00_bt(cn)) {
+			ret = smd_pkt_create_device(dev, cn);
+			dev_info(dev, "PBAM00 BT channel %pOF: %d\n", cn, ret);
+		}
+	of_node_put(legacy_tty);
 
 		SMD_PKT_INFO("smd Packet Port Driver Initialized\n");
 		return 0;
 
 error_deinit:
+	of_node_put(legacy_tty);
 	smd_pkt_deinit();
 	return ret;
 }
