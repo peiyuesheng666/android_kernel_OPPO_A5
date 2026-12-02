@@ -617,11 +617,15 @@ static void deassert_ps_hold(void)
 static void do_msm_restart(enum reboot_mode reboot_mode, const char *cmd)
 {
 #ifdef CONFIG_MACH_OPPO_A5
-	bool a5_recovery = msm_a5_bootguard_armed() &&
-		(in_panic || !cmd || !strcmp(cmd, "bootloader"));
+	/* Every restart before Android disarms the guard is a failed boot.
+	 * Named init failures (for example netbpfload-failed) must not
+	 * clear the recovery cookie and start another normal-boot loop.
+	 */
+	bool a5_recovery = msm_a5_bootguard_armed();
 
-	if (a5_recovery && cmd && !strcmp(cmd, "bootloader"))
-		pr_notice("A5BOOTGUARD: early bootloader reboot redirected to recovery\n");
+	if (a5_recovery)
+		pr_notice("A5BOOTGUARD: early reboot cmd=%s redirected to recovery\n",
+			  cmd ? cmd : "(none)");
 
 	if (a5_recovery)
 		cmd = "recovery";
