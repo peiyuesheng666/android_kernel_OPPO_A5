@@ -53,3 +53,7 @@ targets += $(DTB_LIST)
 dtbs: $(addprefix $(obj)/, $(DTB_LIST))
 
 clean-files := dts/*.dtb *.dtb
+
+# The PBAM00 direct DTB target does not include vendor/oppo-a5/Makefile.
+# LK resolves stock DTBO external labels before entering Linux.
+DTC_FLAGS_sdm450-pmi632 += -@
