@@ -195,8 +195,13 @@
 		ramoops@0x91400000 {
 			compatible = "ramoops";
 			reg = <0x0 0x91400000 0x0 0x100000>;
+			/* Match the formal A5 boot parameters, including driver defaults. */
 			record-size = <0x00020000>;
-			console-size = <0x00080000>;
+			console-size = <0x00020000>;
+			ftrace-size = <0x00001000>;
+			pmsg-size = <0x00020000>;
+			ecc-size = <0>;
+			flags = <1>;
 		};
 		/*#endif VENDOR_EDIT*/
 	};
