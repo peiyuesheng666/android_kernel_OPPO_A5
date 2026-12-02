@@ -22,3 +22,8 @@ if [[ $# -eq 0 ]]; then
     set -- Image.gz qcom/sdm450-oppo-a5.dtb
 fi
 "${a5_make[@]}" "$@"
+if [[ -f "$a5_output/arch/arm64/boot/dts/qcom/sdm450-oppo-a5.dtb" ]]; then
+    python3 "$a5_source/tools/oppo-a5/prepare-lk-dtb.py" \
+        "$a5_output/arch/arm64/boot/dts/qcom/sdm450-oppo-a5.dtb" \
+        "$a5_output/arch/arm64/boot/dts/qcom/sdm450-oppo-a5-lk.dtb"
+fi

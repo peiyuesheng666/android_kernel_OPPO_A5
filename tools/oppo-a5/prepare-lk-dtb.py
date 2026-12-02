@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Expose the complete disabled A5 vendor DT graph to LK's stock overlays.
+
+This changes no active ACK device. Numeric phandles and all original vendor
+properties survive unchanged. The real vendor /soc stays at its firmware path
+but is disabled for Linux, whose hardware uses upstream /soc@0 bindings.
+"""
+import argparse
+from pathlib import Path
+import struct
+
+def read_fdt(data):
+    magic, size, off_tree, off_strings, off_reserve, version, last, cpu, string_size, tree_size = struct.unpack_from('>10I', data)
+    assert magic == 0xd00dfeed and size == len(data) and version == 17
+    strings = data[off_strings:off_strings + string_size]
+    pos = off_tree
+    def node():
+        nonlocal pos
+        assert struct.unpack_from('>I', data, pos)[0] == 1
+        pos += 4
+        end = data.index(0, pos)
+        result = {'name': data[pos:end].decode(), 'props': {}, 'children': {}}
+        pos = (end + 4) & ~3
+        while True:
+            token = struct.unpack_from('>I', data, pos)[0]
+            if token == 1:
+                child = node()
+                assert child['name'] not in result['children']
+                result['children'][child['name']] = child
+            elif token == 2:
+                pos += 4
+                return result
+            elif token == 3:
+                length, name_offset = struct.unpack_from('>2I', data, pos + 4)
+                name = strings[name_offset:strings.index(0, name_offset)].decode()
+                assert name not in result['props']
+                result['props'][name] = data[pos + 12:pos + 12 + length]
+                pos = (pos + 12 + length + 3) & ~3
+            elif token == 4:
+                pos += 4
+            else:
+                raise ValueError((pos, token))
+    root = node()
+    assert root['name'] == '' and struct.unpack_from('>I', data, pos)[0] == 9
+    end = off_reserve
+    while data[end:end + 16] != bytes(16):
+        end += 16
+    return root, data[off_reserve:end + 16], cpu
+
+def write_fdt(root, reservations, cpu):
+    names, strings, tree = {}, bytearray(), bytearray()
+    def word(*values):
+        return struct.pack('>' + 'I' * len(values), *values)
+    def node(n):
+        tree.extend(word(1) + n['name'].encode() + b'\0')
+        tree.extend(bytes((-len(tree)) % 4))
+        for name, value in n['props'].items():
+            if name not in names:
+                names[name] = len(strings)
+                strings.extend(name.encode() + b'\0')
+            tree.extend(word(3, len(value), names[name]) + value)
+            tree.extend(bytes((-len(tree)) % 4))
+        for child in n['children'].values():
+            node(child)
+        tree.extend(word(2))
+    node(root)
+    tree.extend(word(9))
+    off_tree = 40 + len(reservations)
+    off_strings = off_tree + len(tree)
+    return word(0xd00dfeed, off_strings + len(strings), off_tree, off_strings, 40,
+                17, 16, cpu, len(strings), len(tree)) + reservations + tree + strings
+
+def prepare(source, output):
+    root, reservations, cpu = read_fdt(source.read_bytes())
+    contract = root['children']['a5-lk-firmware']
+    assert contract['props']['status'] == b'disabled\0'
+    assert 'soc' not in root['children'] and 'soc@0' in root['children']
+    vendor_soc = contract['children'].pop('soc')
+    vendor_soc['props']['status'] = b'disabled\0'
+    # libfdt permits a unit address to be omitted in a path. Put exact /soc
+    # first so firmware /soc lookups cannot resolve to ACK /soc@0 instead.
+    root['children'] = {'soc': vendor_soc, **root['children']}
+    symbols = root['children']['__symbols__']['props']
+    aliases = {}
+    for name, value in list(symbols.items()):
+        path = value.decode().rstrip('\0')
+        if path == '/a5-lk-firmware/soc' or path.startswith('/a5-lk-firmware/soc/'):
+            path = path[len('/a5-lk-firmware'):]
+            symbols[name] = path.encode() + b'\0'
+        if name.startswith('a5_lk_') and name != 'a5_lk_contract':
+            target = root
+            for part in path.strip('/').split('/'):
+                target = target['children'][part]
+            assert len(target['props']['phandle']) == 4
+            aliases[name[len('a5_lk_'):]] = path.encode() + b'\0'
+    assert len(aliases) > 700
+    symbols.update(aliases)
+    result = write_fdt(root, reservations, cpu)
+    again, actual_reservations, actual_cpu = read_fdt(result)
+    assert again == root and actual_reservations == reservations and actual_cpu == cpu
+    output.write_bytes(result)
+    print(f'Prepared {output}: {len(aliases)} real vendor symbols; legacy /soc disabled, ACK /soc@0 unchanged')
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    prepare(args.source, args.output)

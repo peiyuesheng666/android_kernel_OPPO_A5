@@ -138,3 +138,5 @@
 &uart_0 {
 	status = "okay";
 };
+
+#include "oppo-a5-lk-firmware.dtsi"
