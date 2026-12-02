@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* OPPO A5 PBAM00 (18031): initial ACK bring-up, not hardware acceptance. */
+/dts-v1/;
+
+#include "sdm450.dtsi"
+#include "pm8953.dtsi"
+#include "pmi632.dtsi"
+
+/ {
+	model = "OPPO A5 (PBAM00)";
+	compatible = "oppo,pbam00", "qcom,sdm450";
+	chassis-type = "handset";
+	qcom,msm-id = <338 0>;
+	qcom,board-id = <11 1 18031>;
+	qcom,pmic-id = <0x010016 0x25 0 0>;
+
+	aliases {
+		serial0 = &uart_0;
+		mmc0 = &sdhc_1;
+	};
+
+	/* The A5 LK fixes up /memory, as in the measured bootloader FDT. */
+	/delete-node/ memory@10000000;
+	memory {
+		device_type = "memory";
+		reg = <0 0x10000000 0 0x70000000>,
+		      <0 0x80000000 0 0x80000000>;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	reserved-memory {
+		/* A5 firmware occupies 0x84a00000..0x86800000. The remaining
+		 * range is already covered by upstream qseecom/smem/reserved.
+		 */
+		firmware@84a00000 {
+			reg = <0 0x84a00000 0 0x1100000>;
+			no-map;
+		};
+
+		/* Leave upstream Venus at 0x91400000; move only A5 logging.
+		 * 0x93f00000 is RAM on this PBAM00 and outside firmware,
+		 * splash, Venus, MBA and remote-filesystem reservations.
+		 */
+		ramoops@93f00000 {
+			compatible = "ramoops";
+			reg = <0 0x93f00000 0 0x100000>;
+			record-size = <0x20000>;
+			console-size = <0x20000>;
+			ftrace-size = <0x1000>;
+			pmsg-size = <0x20000>;
+			ecc-size = <0>;
+			flags = <1>;
+		};
+	};
+
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+/* Exact A5 ADSP/WCNSS boundaries from its running, bootloader-fixed FDT. */
+&adsp_fw_mem {
+	reg = <0 0x8d600000 0 0x1600000>;
+};
+
+&wcnss_fw_mem {
+	reg = <0 0x8ec00000 0 0x700000>;
+};
+
+&rpm_requests {
+	regulators {
+		compatible = "qcom,rpm-pm8953-regulators";
+		vdd_s3-supply = <&vph_pwr>;
+		vdd_s4-supply = <&vph_pwr>;
+		vdd_l2_l3-supply = <&pm8953_s3>;
+		vdd_l4_l5_l6_l7_l16_l19-supply = <&pm8953_s4>;
+		vdd_l8_l11_l12_l13_l14_l15-supply = <&vph_pwr>;
+
+		pm8953_s3: s3 {
+			regulator-min-microvolt = <1224000>;
+			regulator-max-microvolt = <1224000>;
+		};
+		pm8953_s4: s4 {
+			regulator-min-microvolt = <1900000>;
+			regulator-max-microvolt = <2050000>;
+		};
+		pm8953_l3: l3 {
+			regulator-min-microvolt = <925000>;
+			regulator-max-microvolt = <925000>;
+		};
+		pm8953_l5: l5 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+		pm8953_l7: l7 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1900000>;
+		};
+		pm8953_l8: l8 {
+			regulator-min-microvolt = <2900000>;
+			regulator-max-microvolt = <2900000>;
+		};
+		pm8953_l13: l13 {
+			regulator-min-microvolt = <3125000>;
+			regulator-max-microvolt = <3125000>;
+		};
+	};
+};
+
+&sdhc_1 {
+	vmmc-supply = <&pm8953_l8>;
+	vqmmc-supply = <&pm8953_l5>;
+	status = "okay";
+};
+
+&hsusb_phy {
+	vdd-supply = <&pm8953_l3>;
+	vdda-pll-supply = <&pm8953_l7>;
+	vdda-phy-dpdm-supply = <&pm8953_l13>;
+	status = "okay";
+};
+
+&usb3 {
+	status = "okay";
+};
+
+&usb3_dwc3 {
+	/delete-property/ usb-role-switch;
+	dr_mode = "peripheral";
+};
+
+&uart_0 {
+	status = "okay";
+};
