@@ -104,9 +104,15 @@ static int a5_add_legacy_bw_opps(struct device *dev)
 {
 	const __be32 *table;
 	int length, count, i, ret;
-	u32 previous = 0;
+	u32 previous = 0, project;
 
-	if (!of_machine_is_compatible("qcom,sdm450"))
+	/* A.35's DTBO replaces the root compatible with qcom,qrd.
+	 * Its real board-id project cell still identifies PBAM00/18031.
+	 */
+	if (!of_machine_is_compatible("qcom,sdm450") &&
+	    (!of_machine_is_compatible("qcom,qrd") ||
+	     of_property_read_u32_index(of_root, "qcom,board-id", 2, &project) ||
+	     project != 18031))
 		return -ENODEV;
 	table = of_get_property(dev->of_node, "qcom,bw-tbl", &length);
 	if (!table || length <= 0 || length % sizeof(*table))
