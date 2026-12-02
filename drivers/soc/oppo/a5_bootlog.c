@@ -245,10 +245,42 @@ static int a5_snapshot(enum a5p_reason reason)
 	return ret;
 }
 
-/* Bootguard retries errors, including saturation, before emergency_restart. */
+/* Prepare remains periodic/cancellable; final failure is claimed by bootguard.
+ * An unrelated final record is never accepted as this timeout's evidence.
+ */
+static int a5_failure_snapshot(enum a5p_reason reason)
+{
+	int ret;
+
+	if (!enabled)
+		return -ENODEV;
+	if (a5_cannot_sleep())
+		return -EWOULDBLOCK;
+	mutex_lock(&a5_log_lock);
+	if (a5_final_committed) {
+		struct a5p_bank *b = a5_current_bank >= 0 ?
+			&a5_banks[a5_current_bank] : NULL;
+
+		ret = reason == A5P_BOOT_FAILURE && b && b->valid &&
+			b->generation == a5_generation &&
+			!memcmp(b->boot_id, a5_boot_id, sizeof(a5_boot_id)) &&
+			b->reason == A5P_BOOT_FAILURE ? 0 : -ESHUTDOWN;
+	} else {
+		ret = a5_snapshot_locked(reason);
+	}
+	a5_last_error = ret;
+	mutex_unlock(&a5_log_lock);
+	return ret;
+}
+
+int a5_bootlog_prepare_failure(void)
+{
+	return a5_failure_snapshot(A5P_PERIODIC);
+}
+
 int a5_bootlog_commit(void)
 {
-	int ret = a5_snapshot(A5P_BOOT_FAILURE);
+	int ret = a5_failure_snapshot(A5P_BOOT_FAILURE);
 
 	pr_notice("A5LOGPART: final failure commit status=%d\n", ret);
 	return ret;
