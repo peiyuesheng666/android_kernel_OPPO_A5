@@ -101,12 +101,12 @@ static int a5_log_thread(void *unused)
   goto out;
  }
  pr_notice("A5LOGPART v1: logdump tail recorder ready\n");
- for (seq = 1; seq <= 120; seq++) {
+ for (seq = 1; seq <= 246; seq++) {
   memset(data, 0, DATA_SIZE);
   kmsg_dump_rewind(&dump);
   len = 0;
   kmsg_dump_get_buffer(&dump, true, data, DATA_SIZE, &len);
-  /* Preserve the first snapshot; update the second for 30 seconds. */
+  /* Preserve the first snapshot; keep the latest past the 600s bootguard. */
   off = LOG_START + (seq == 1 ? 0 : SLOT_SIZE);
   ret = a5_write(bdev, data, ALIGN(len, PAGE_SIZE), off + PAGE_SIZE);
   if (ret)
@@ -122,7 +122,8 @@ static int a5_log_thread(void *unused)
   ret = a5_write(bdev, head, PAGE_SIZE, off);
   if (ret)
    break;
-  msleep(250);
+  /* Dense early records, then bounded I/O every 5s until about 11min. */
+  msleep(seq < 120 ? 250 : 5000);
  }
 out:
  if (bdev)
