@@ -5,6 +5,7 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/gpio.h>
+#include <linux/irqflags.h>
 #include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/io.h>
@@ -397,6 +398,7 @@ static int a5_spk_pa_apply_locked(struct msm_asoc_mach_data *pdata)
 {
 	bool enable = pdata->a5_spk_route_enabled &&
 		pdata->a5_spk_dapm_powered;
+	unsigned long flags;
 	int level;
 
 	/* Verify the line even for an unchanged request: cached intent is not HW. */
@@ -404,7 +406,23 @@ static int a5_spk_pa_apply_locked(struct msm_asoc_mach_data *pdata)
 	if (level < 0)
 		goto error;
 	if (pdata->a5_spk_hw_enabled != enable || !!level != enable) {
-		gpio_set_value_cansleep(pdata->spk_ext_pa_gpio, enable);
+		level = gpio_direction_output(pdata->spk_ext_pa_gpio, 0);
+		if (level)
+			goto error;
+		if (enable) {
+			/* A.35 selects the PA mode with three rising edges. */
+			local_irq_save(flags);
+			gpio_set_value(pdata->spk_ext_pa_gpio, 1);
+			udelay(2);
+			gpio_set_value(pdata->spk_ext_pa_gpio, 0);
+			udelay(2);
+			gpio_set_value(pdata->spk_ext_pa_gpio, 1);
+			udelay(2);
+			gpio_set_value(pdata->spk_ext_pa_gpio, 0);
+			udelay(2);
+			gpio_set_value(pdata->spk_ext_pa_gpio, 1);
+			local_irq_restore(flags);
+		}
 		level = gpio_get_value_cansleep(pdata->spk_ext_pa_gpio);
 		if (level < 0)
 			goto error;
@@ -464,6 +482,10 @@ static int a5_spk_pa_init(struct platform_device *pdev,
 		return gpio;
 	if (!gpio_is_valid(gpio))
 		return -EINVAL;
+	if (gpio_cansleep(gpio)) {
+		dev_err(&pdev->dev, "A5 speaker PA requires a non-sleeping GPIO\n");
+		return -EINVAL;
+	}
 
 	/* Claim once during probe; mixer/DAPM must never request or reset it. */
 	ret = devm_gpio_request_one(&pdev->dev, gpio, GPIOF_OUT_INIT_LOW,
