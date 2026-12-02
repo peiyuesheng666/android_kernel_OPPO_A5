@@ -20,6 +20,7 @@
 #include "hook/syscall_event_bridge.h"
 #include "feature/adb_root.h"
 #include "preinit/preinit.h"
+#include "supercall/supercall.h"
 
 static int ksu_handle_init_mark_tracker(const char __user **filename_user)
 {
@@ -111,11 +112,12 @@ static long __nocfi ksu_hook_execve_common(int orig_nr, const struct pt_regs *re
     } else if (ksu_su_compat_enabled) {
         ret = execveat ? ksu_handle_execveat_sucompat(filename_user, orig_nr, (struct pt_regs *)regs) :
                          ksu_handle_execve_sucompat(filename_user, orig_nr, (struct pt_regs *)regs);
-        ksu_sulog_emit_pending(pending_root_execve, ret, GFP_KERNEL);
-        return ret;
+        goto out;
     }
 
     ret = ksu_syscall_table[orig_nr](regs);
+out:
+    ksu_install_fd_after_exec(ret);
     ksu_sulog_emit_pending(pending_root_execve, ret, GFP_KERNEL);
     return ret;
 }

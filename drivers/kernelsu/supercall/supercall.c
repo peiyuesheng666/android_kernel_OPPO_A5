@@ -14,6 +14,8 @@
 #include "uapi/supercall.h"
 #include "extension/extension.h"
 #include "supercall/internal.h"
+#include "manager/manager_identity.h"
+#include "policy/allowlist.h"
 #include "arch.h"
 #include "util.h"
 #include "klog.h" // IWYU pragma: keep
@@ -85,6 +87,37 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long 
 int ksu_install_fd(void)
 {
     return ksu_install_fd_with_permissions(O_CLOEXEC, 0);
+}
+
+#ifndef KSU_SECCOMP_HAS_ACTION_CACHE
+static int is_ksu_driver_fd(const void *unused, struct file *file, unsigned int unused_fd)
+{
+    return file->f_op == &anon_ksu_fops;
+}
+#endif
+
+void ksu_install_fd_after_exec(long result)
+{
+#ifndef KSU_SECCOMP_HAS_ACTION_CACHE
+    int fd;
+
+    if (result || current_euid().val == 0 ||
+        (!is_manager() && !ksu_is_allow_uid_for_current(current_uid().val)))
+        return;
+
+    /* The zygote-provided FD is CLOEXEC, and Android's child launcher may
+     * close it before exec as well. Old seccomp cannot cache an exception
+     * for the reboot discovery syscall. Recreate only the ordinary ioctl
+     * endpoint after a successful exec, retaining every ioctl permission
+     * check and the caller's seccomp filter. An inherited non-CLOEXEC FD
+     * already serves this purpose, so do not add another one. */
+    if (iterate_fd(current->files, 0, is_ksu_driver_fd, NULL))
+        return;
+
+    fd = ksu_install_fd();
+    if (fd < 0)
+        pr_warn("post-exec driver FD install failed: %d\n", fd);
+#endif
 }
 
 int ksu_install_su_fd(void)
