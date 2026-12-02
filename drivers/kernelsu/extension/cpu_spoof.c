@@ -76,6 +76,9 @@
 
 static int set_spoof_cpu(const struct ksu_set_spoof_cpu_cmd *cmd)
 {
+#ifdef KSU_A5_NO_CPU_SPOOF
+    return -EOPNOTSUPP;
+#else
     int missing = 0;
 
     if (!cmd)
@@ -228,6 +231,7 @@ static int set_spoof_cpu(const struct ksu_set_spoof_cpu_cmd *cmd)
     pr_info("KernelSU Stealth: CPU %u identity spoofed (MIDR: 0x%08x)\n",
             cmd->cpu_index, cmd->midr);
     return 0;
+#endif
 }
 
 int ksu_extension_cpu_spoof_io(u32 id, void __user *raw)

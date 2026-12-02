@@ -534,6 +534,7 @@ void __init ksu_extension_register_all(void)
         .io_handler = ksu_extension_kpm_io,
         .apply_forced = ksu_extension_kpm_apply_forced,
     };
+#ifndef KSU_A5_NO_CPU_SPOOF
     static const struct ksu_extension_handler cpu_spoof_handler = {
         .extension_id = KSU_EXTENSION_CPU_SPOOF,
         .name = "cpu_spoof",
@@ -542,6 +543,7 @@ void __init ksu_extension_register_all(void)
         .ops = NULL,
         .io_handler = ksu_extension_cpu_spoof_io,
     };
+#endif
     static const struct ksu_extension_handler umount_paths_handler = {
         .extension_id = KSU_EXTENSION_UMOUNT_PATHS,
         .name = "umount_paths",
@@ -585,8 +587,10 @@ void __init ksu_extension_register_all(void)
 
     if (ksu_register_extension_handler(&kpm_handler))
         pr_err("extension: failed to register kpm\n");
+#ifndef KSU_A5_NO_CPU_SPOOF
     if (ksu_register_extension_handler(&cpu_spoof_handler))
         pr_err("extension: failed to register cpu_spoof\n");
+#endif
     if (ksu_register_extension_handler(&umount_paths_handler))
         pr_err("extension: failed to register umount_paths\n");
     if (ksu_register_extension_handler(&dynamic_manager_handler))

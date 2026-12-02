@@ -130,6 +130,9 @@ endif
 
 ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include
 
+# A5 does not advertise or apply CPU identity/HWCAP spoofing.
+ccflags-y += -DKSU_A5_NO_CPU_SPOOF
+
 # Inspect the actual A5 source APIs: vendor backports differ from version labels.
 ccflags-y += -include $(KSU_KERNEL_DIR)/include/a5_compat.h
 ifneq ($(shell grep -c 'struct action_cache {' $(srctree)/kernel/seccomp.c),0)
