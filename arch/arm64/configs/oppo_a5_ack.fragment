@@ -84,6 +84,10 @@ CONFIG_FRAMEBUFFER_CONSOLE=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_DRM_PANEL_OPPO_A5_BOE_LSI7AT0=y
 
+# SukiSU Nova v3.0.0 (A5 built-in mode); KPM remains disabled.
+CONFIG_KSU=y
+# CONFIG_KPM is not set
+
 # Android userspace requires the classic C Binder ABI on PBAM00.
 CONFIG_ANDROID_BINDER_IPC=y
 CONFIG_ANDROID_BINDERFS=y

@@ -29,3 +29,5 @@ config OPPO_A5_LCDB
 	help
 	  Register the A5 PMI632 LCDB LDO/NCP rails while preserving the
 	  voltages programmed by LK.  This is an A5-only display dependency.
+
+source "drivers/soc/oppo/sukisu/kernel/Kconfig"
