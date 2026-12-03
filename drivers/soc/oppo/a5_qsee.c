@@ -5,7 +5,7 @@
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
-#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/uaccess.h>
 
 struct a5_app_query {
@@ -61,21 +61,31 @@ static struct miscdevice a5_qsee = {
 	.fops = &a5_qsee_fops,
 };
 
-static int __init a5_qsee_init(void)
+static int a5_qsee_probe(struct platform_device *pdev)
 {
-	u32 version;
+	const u32 *version = dev_get_platdata(&pdev->dev);
 	int ret;
 
-	if (!of_machine_is_compatible("oppo,pbam00"))
-		return 0;
-	if (!qcom_scm_is_available())
+	if (!version || !*version || *version == U32_MAX)
 		return -ENODEV;
-	ret = qcom_scm_qseecom_get_version(&version);
-	if (ret || !version || version == U32_MAX)
-		return ret ?: -ENODEV;
+	a5_qsee.parent = &pdev->dev;
 	ret = misc_register(&a5_qsee);
 	if (!ret)
-		pr_info("PBAM00 QSEECom: control device ready, firmware %#x\n", version);
+		dev_info(&pdev->dev, "PBAM00 QSEECom: control device ready, firmware %#x\n", *version);
 	return ret;
 }
-late_initcall(a5_qsee_init);
+
+static void a5_qsee_remove(struct platform_device *pdev)
+{
+	misc_deregister(&a5_qsee);
+}
+
+static struct platform_driver a5_qsee_driver = {
+	.probe = a5_qsee_probe,
+	.remove = a5_qsee_remove,
+	.driver = {
+		.name = "pbam00-qseecom",
+		.suppress_bind_attrs = true,
+	},
+};
+builtin_platform_driver(a5_qsee_driver);

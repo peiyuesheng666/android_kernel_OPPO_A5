@@ -2165,7 +2165,7 @@ static int qcom_scm_qseecom_call(const struct qcom_scm_desc *desc,
  *
  * Return: Zero on success, nonzero on failure.
  */
-int qcom_scm_qseecom_get_version(u32 *version)
+static int qcom_scm_qseecom_get_version(u32 *version)
 {
 	struct qcom_scm_desc desc = {};
 	struct qcom_scm_qseecom_resp res = {};
@@ -2349,6 +2349,7 @@ static void qcom_scm_qseecom_free(void *data)
 static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 {
 	struct platform_device *qseecom_dev;
+	const char *name = "qcom_qseecom";
 	u32 version;
 	int ret;
 
@@ -2369,7 +2370,9 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 
 	dev_info(scm->dev, "qseecom: found qseecom with version 0x%x\n", version);
 
-	if (!of_machine_device_match(qcom_scm_qseecom_allowlist)) {
+	if (IS_ENABLED(CONFIG_OPPO_A5_QSEE_COMPAT) && of_machine_is_compatible("oppo,pbam00")) {
+		name = "pbam00-qseecom";
+	} else if (!of_machine_device_match(qcom_scm_qseecom_allowlist)) {
 		dev_info(scm->dev, "qseecom: untested machine, skipping\n");
 		return 0;
 	}
@@ -2378,11 +2381,18 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 	 * Set up QSEECOM interface device. All application clients will be
 	 * set up and managed by the corresponding driver for it.
 	 */
-	qseecom_dev = platform_device_alloc("qcom_qseecom", -1);
+	qseecom_dev = platform_device_alloc(name, -1);
 	if (!qseecom_dev)
 		return -ENOMEM;
 
 	qseecom_dev->dev.parent = scm->dev;
+	if (IS_ENABLED(CONFIG_OPPO_A5_QSEE_COMPAT) && !strcmp(name, "pbam00-qseecom")) {
+		ret = platform_device_add_data(qseecom_dev, &version, sizeof(version));
+		if (ret) {
+			platform_device_put(qseecom_dev);
+			return ret;
+		}
+	}
 
 	ret = platform_device_add(qseecom_dev);
 	if (ret) {
