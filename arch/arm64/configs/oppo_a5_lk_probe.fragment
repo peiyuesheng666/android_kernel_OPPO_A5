@@ -1,0 +1,9 @@
+# PBAM00 LK probe profile, derived from the kernel that reached recovery init.
+# Keep the in-memory Image below the FDT at 0x13400000.
+# CONFIG_DEBUG_INFO_BTF is not set
+
+# Submit the initial DRM framebuffer when fb0 registers, before recovery draws.
+CONFIG_VT=y
+# CONFIG_VT_CONSOLE is not set
+CONFIG_FRAMEBUFFER_CONSOLE=y
+# CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER is not set

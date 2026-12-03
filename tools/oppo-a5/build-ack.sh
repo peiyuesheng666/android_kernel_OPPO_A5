@@ -8,13 +8,18 @@ a5_jobs=${A5_JOBS:-$(nproc)}
 mkdir -p -- "$a5_output"
 a5_make=(make -C "$a5_source" O="$a5_output" ARCH=arm64 LOCALVERSION= \
     "LLVM=${A5_CLANG_DIR%/}/" "PAHOLE=${A5_PAHOLE:-pahole}" -j"$a5_jobs")
-a5_config_inputs=$(sha256sum "$a5_source/arch/arm64/configs/gki_defconfig" \
-    "$a5_source/arch/arm64/configs/oppo_a5_ack.fragment")
+a5_fragments=("$a5_source/arch/arm64/configs/oppo_a5_ack.fragment")
+case "${A5_ACK_PROFILE:-default}" in
+    default) ;;
+    lk-probe) a5_fragments+=("$a5_source/arch/arm64/configs/oppo_a5_lk_probe.fragment") ;;
+    *) echo "Unknown A5_ACK_PROFILE: $A5_ACK_PROFILE" >&2; exit 2 ;;
+esac
+a5_config_inputs=$(sha256sum "$a5_source/arch/arm64/configs/gki_defconfig" "${a5_fragments[@]}")
 if [[ ! -f "$a5_output/.config" || ! -f "$a5_output/.a5-config-inputs" ]] || \
     [[ "$(cat "$a5_output/.a5-config-inputs")" != "$a5_config_inputs" ]]; then
     "${a5_make[@]}" gki_defconfig
     (cd "$a5_source" && scripts/kconfig/merge_config.sh -m -O "$a5_output" \
-        "$a5_output/.config" arch/arm64/configs/oppo_a5_ack.fragment)
+        "$a5_output/.config" "${a5_fragments[@]}")
     "${a5_make[@]}" olddefconfig
     printf '%s\n' "$a5_config_inputs" > "$a5_output/.a5-config-inputs"
 fi

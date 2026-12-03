@@ -1,4 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
+config OPPO_A5_LK_IDENTITY
+	bool "Restore OPPO A5 SoC identity after stock LK overlay"
+	depends on ARM64 && OF
+	help
+	  Restore the PBAM00 and SDM450 compatible strings before platform
+	  drivers select SoC data on boards booted by the stock A5 LK.
+
 config OPPO_A5_BOOTLOG
 	bool "OPPO A5 protected logdump tail logger"
 	depends on ARM64 && OF && BLOCK && PRINTK
@@ -15,3 +22,10 @@ config OPPO_A5_BOOTGUARD
 	  Explicitly enabled by a5bootguard=seconds on PBAM00 only. Preserve
 	  failure snapshots and request Recovery if boot completion is missing.
 	  This software deadline requires a running kernel scheduler.
+
+config OPPO_A5_LCDB
+	bool "OPPO A5 PMI632 LCDB bias regulator"
+	depends on ARM64 && OF && REGULATOR && SPMI
+	help
+	  Register the A5 PMI632 LCDB LDO/NCP rails while preserving the
+	  voltages programmed by LK.  This is an A5-only display dependency.

@@ -189,6 +189,17 @@ config DRM_PANEL_FOCALTECH_OTA7290B
 	  to enable support for this panel. To compile this driver as a module,
 	  choose M here.
 
+config DRM_PANEL_OPPO_A5_BOE_LSI7AT0
+	tristate "OPPO A5 BOE LSI7AT0 720x1520 panel"
+	depends on OF
+	depends on GPIOLIB
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	depends on REGULATOR
+	select VIDEOMODE_HELPERS
+	help
+	  Say Y here to enable the BOE LSI7AT0 panel used by the OPPO A5 PBAM00.
+
 config DRM_PANEL_DSI_CM
 	tristate "Generic DSI command mode panels"
 	depends on OF

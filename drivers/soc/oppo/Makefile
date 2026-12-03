@@ -1,3 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 obj-$(CONFIG_OPPO_A5_BOOTLOG) += a5_bootlog.o
 obj-$(CONFIG_OPPO_A5_BOOTGUARD) += a5_bootguard.o
+obj-$(CONFIG_OPPO_A5_BOOTGUARD) += a5_reset.o
+obj-$(CONFIG_OPPO_A5_LCDB) += a5_lcdb.o
+obj-$(CONFIG_OPPO_A5_LK_IDENTITY) += a5_lk_identity.o
+obj-$(CONFIG_OPPO_A5_BOOTLOG) += a5_cache_trace.o

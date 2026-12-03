@@ -45,7 +45,8 @@
 		 * splash, Venus, MBA and remote-filesystem reservations.
 		 */
 		ramoops@93f00000 {
-			compatible = "ramoops";
+			/* Reserve the A5 log window here; ramoops itself is created
+			 * once from the explicit A5 boot parameters below. */
 			reg = <0 0x93f00000 0 0x100000>;
 			record-size = <0x20000>;
 			console-size = <0x20000>;
@@ -98,6 +99,10 @@
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
 		};
+		pm8953_l6: l6 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
 		pm8953_l7: l7 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1900000>;
@@ -143,6 +148,20 @@
  * Keep the upstream SoC and PMIC descriptions unchanged.
  */
 &soc {
+	/* ACK's upstream KPSS watchdog driver services the same A5 WDT block
+	 * that is active in 4.19 (0x0b017000, bark IRQ 3). The vendor LK
+	 * reference tree below is disabled and cannot service this hardware.
+	 */
+	a5_watchdog: watchdog@b017000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0xb017000 0x1000>;
+		interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&sleep_clk>;
+		timeout-sec = <30>;
+		oppo,a5-boot-watchdog;
+		status = "okay";
+	};
+
 	a5_bootguard: bootguard@860065c {
 		compatible = "oppo,pbam00-bootguard";
 		reg = <0x0860065c 4>;
@@ -161,3 +180,55 @@
 };
 
 #include "oppo-a5-lk-firmware.dtsi"
+
+/* Probe-06/07/08 fault on GPIO0/1/135 direction discovery. Reserve the
+ * BLSP SPI0 and SPI7 banks, matching the upstream MSM8953 mido policy.
+ * Other pins in these banks are inferred, not individually fault-tested.
+ * No active A5 pin consumer references these lines.
+ */
+&tlmm {
+	/* A5 bootguard binds the real upstream driver after PMIC fallback setup. */
+	compatible = "oppo,pbam00-deferred-tlmm";
+	gpio-reserved-ranges = <0 4>, <135 4>;
+};
+
+&soc {
+	a5_pshold: restart@4ab000 {};
+};
+
+&spmi_bus {
+	pmic@0 {
+		a5-recovery-reset@800 {
+			compatible = "oppo,pbam00-recovery-reset";
+			reg = <0x800>;
+			oppo,ps-hold = <&a5_pshold>;
+			oppo,restart-reason = <&a5_bootguard>;
+		};
+	};
+};
+
+
+/* A5-only PMI632 display bias rails; keep this out of shared PMI632 DTS. */
+&spmi_bus {
+	pmic@3 {
+		a5_lcdb: qpnp-lcdb@ec00 {
+			compatible = "qcom,qpnp-lcdb-regulator";
+			reg = <0xec00>;
+			interrupts = <0x3 0xec 0x1 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "sc-irq";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			a5_lcdb_ldo: ldo {
+				regulator-name = "a5-lcdb-ldo";
+				label = "ldo";
+			};
+			a5_lcdb_ncp: ncp {
+				regulator-name = "a5-lcdb-ncp";
+				label = "ncp";
+			};
+		};
+	};
+};
+
+#include "sdm450-oppo-a5-display.dtsi"

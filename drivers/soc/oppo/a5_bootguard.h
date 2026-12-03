@@ -15,5 +15,12 @@ static inline bool a5_diagnostics_present(void)
 	of_node_put(np);
 	return present;
 }
+#ifdef CONFIG_OPPO_A5_BOOTGUARD
+bool a5_bootguard_is_armed(void);
+#else
+static inline bool a5_bootguard_is_armed(void) { return false; }
+#endif
+void a5_bootguard_reset_ready(void);
 int a5_bootlog_commit(void);
+void a5_cache_trace_deadline(unsigned int seconds);
 #endif
