@@ -81,7 +81,7 @@ void a5_cache_trace_deadline(unsigned int seconds)
 
 static int trace_main(void *arg)
 {
-	static const u16 at[] = {0,1,2,4,7,12,20,32,48,70,100,130,160,200,240,265};
+	static const u16 at[] = {0,1,2,4,7,12,20,28,36,44,52,60,66,70,73,75};
 	struct file *file = arg;
 	struct block_device *dev = file_bdev(file);
 	char *slot = vzalloc(SLOT_BYTES);
