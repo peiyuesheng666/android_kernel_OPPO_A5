@@ -2295,6 +2295,10 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
 
+#ifdef CONFIG_OPPO_A5_QSEE_COMPAT
+#include "../../soc/oppo/a5_keymaster_scm.inc"
+#endif
+
 /*
  * We do not yet support re-entrant calls via the qseecom interface. To prevent
  + any potential issues with this, only allow validated machines for now.

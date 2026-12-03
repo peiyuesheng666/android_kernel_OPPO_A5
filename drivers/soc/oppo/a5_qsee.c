@@ -15,6 +15,7 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/uaccess.h>
+#include "a5_keymaster.h"
 
 struct a5_app_query {
 	char name[64];
@@ -37,6 +38,7 @@ struct a5_session {
 	struct device *dev;
 	struct mutex lock;
 	struct a5_shared mem;
+	u32 keymaster_id;
 };
 
 /* Read-only after probe. The firmware can address only this nonsecure pool. */
@@ -161,7 +163,7 @@ static int a5_qsee_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static long a5_qsee_query(void __user *arg)
+static long a5_qsee_query(struct a5_session *s, void __user *arg)
 {
 	struct a5_app_query query;
 	int ret;
@@ -170,6 +172,7 @@ static long a5_qsee_query(void __user *arg)
 		return -EFAULT;
 	if (!query.name[0] || !memchr(query.name, '\0', sizeof(query.name)))
 		return -EINVAL;
+	s->keymaster_id = 0;
 	ret = qcom_scm_qseecom_app_get_id(query.name, &query.id);
 	/* A.35 interprets zero as absent and EEXIST with output as loaded. */
 	if (ret == -ENOENT)
@@ -177,7 +180,60 @@ static long a5_qsee_query(void __user *arg)
 	if (ret)
 		return ret;
 	query.arch = 0; /* A preloaded application's ELF class is unknown. */
-	return copy_to_user(arg, &query, sizeof(query)) ? -EFAULT : -EEXIST;
+	if (copy_to_user(arg, &query, sizeof(query)))
+		return -EFAULT;
+	if (!strcmp(query.name, "keymaster64") || !strcmp(query.name, "keymaster"))
+		s->keymaster_id = query.id;
+	return -EEXIST;
+}
+
+struct a5_send64 { __u64 req; __u32 req_len, pad; __u64 rsp; __u32 rsp_len, tail; };
+struct a5_send32 { __u32 req, req_len, rsp, rsp_len; };
+
+static long a5_km_send(struct a5_session *s, unsigned int cmd, void __user *arg)
+{
+	static const __le32 set_version[] = {
+		cpu_to_le32(A5_KM_SET_VERSION), cpu_to_le32(3), cpu_to_le32(1),
+		cpu_to_le32(3), cpu_to_le32(1), 0,
+	};
+	struct a5_km_version_reply reply;
+	struct a5_send64 msg;
+	struct a5_send32 small;
+	__le32 req[ARRAY_SIZE(set_version)];
+	bool set;
+	int ret;
+
+	if (!s->keymaster_id || !s->mem.buf)
+		return -ENODEV;
+	if (cmd == _IOWR(0x97, 3, struct a5_send32)) {
+		if (copy_from_user(&small, arg, sizeof(small)))
+			return -EFAULT;
+		msg.req = small.req;
+		msg.rsp = small.rsp;
+		msg.req_len = small.req_len;
+		msg.rsp_len = small.rsp_len;
+	} else if (copy_from_user(&msg, arg, sizeof(msg))) {
+		return -EFAULT;
+	}
+	if (msg.req != s->mem.user_base || msg.req_len > s->mem.len ||
+	    msg.rsp < msg.req || msg.rsp - msg.req != msg.req_len ||
+	    msg.rsp_len > s->mem.len - msg.req_len)
+		return -EINVAL;
+	if (s->mem.len != 0xa000 || msg.rsp_len != 0xa000 - msg.req_len ||
+	    (msg.req_len != sizeof(req[0]) && msg.req_len != sizeof(req)))
+		return -EOPNOTSUPP;
+	if (!a5_mapping_matches(s->mem.buf, s->mem.user_base, s->mem.len) ||
+	    copy_from_user(req, u64_to_user_ptr(msg.req), msg.req_len))
+		return -EFAULT;
+	set = msg.req_len == sizeof(req);
+	if ((set && memcmp(req, set_version, sizeof(req))) ||
+	    (!set && req[0] != cpu_to_le32(A5_KM_GET_VERSION)))
+		return -EOPNOTSUPP;
+	ret = a5_scm_keymaster_version(s->keymaster_id, set, &reply);
+	if (ret)
+		return ret;
+	return copy_to_user(u64_to_user_ptr(msg.rsp), &reply,
+			    set ? sizeof(reply.status) : sizeof(reply)) ? -EFAULT : 0;
 }
 
 static long a5_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long addr)
@@ -195,7 +251,10 @@ static long a5_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long add
 		/* QSEOS 1.4 ABI selector, distinct from the SCM feature version. */
 		return put_user(0x14, (__u32 __user *)arg);
 	case _IOWR(0x97, 15, struct a5_app_query):
-		return a5_qsee_query(arg);
+		return a5_qsee_query(s, arg);
+	case _IOWR(0x97, 3, struct a5_send32):
+	case _IOWR(0x97, 3, struct a5_send64):
+		return a5_km_send(s, cmd, arg);
 	default:
 		pr_info_ratelimited("PBAM00 QSEECom: unsupported ioctl %#x\n", cmd);
 		return -ENOTTY;
