@@ -5,16 +5,12 @@
 /* The PBAM00 firmware uses the QSEE send-with-allowlist protocol. Version
  * negotiation carries no external FDs. Its four sglist entries are zero.
  */
-int a5_scm_keymaster_version(u32 app_id, bool set, struct a5_km_version_reply *reply)
+int a5_scm_keymaster_exchange(u32 app_id, const void *request, size_t req_len,
+                             void *reply, size_t reply_len)
 {
-	static const __le32 set_req[] = {
-		cpu_to_le32(A5_KM_SET_VERSION), cpu_to_le32(3), cpu_to_le32(1),
-		cpu_to_le32(3), cpu_to_le32(1), 0,
-	};
 	static void *frame;
 	static bool pending;
 	const size_t size = A5_KM_VERSION_FRAME_SIZE, sg_size = 32;
-	size_t req_len = set ? sizeof(set_req) : sizeof(__le32);
 	struct qcom_scm_desc desc = {
 		.owner = QSEECOM_TZ_OWNER_TZ_APPS,
 		.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER,
@@ -26,6 +22,10 @@ int a5_scm_keymaster_version(u32 app_id, bool set, struct a5_km_version_reply *r
 	phys_addr_t phys;
 	int ret;
 
+	if (!request || !reply || !req_len || req_len >= size ||
+	    !reply_len || reply_len > size - req_len)
+		return -EINVAL;
+
 	guard(mutex)(&qcom_scm_qseecom_call_lock);
 	if (pending)
 		return -EBUSY;
@@ -35,10 +35,7 @@ int a5_scm_keymaster_version(u32 app_id, bool set, struct a5_km_version_reply *r
 			return -ENOMEM;
 	}
 	memset(frame, 0, size + sg_size);
-	if (set)
-		memcpy(frame, set_req, req_len);
-	else
-		*(__le32 *)frame = cpu_to_le32(A5_KM_GET_VERSION);
+	memcpy(frame, request, req_len);
 	phys = qcom_tzmem_to_phys(frame);
 	desc.args[0] = app_id;
 	desc.args[1] = phys;
@@ -57,12 +54,11 @@ int a5_scm_keymaster_version(u32 app_id, bool set, struct a5_km_version_reply *r
 		/* Keep the whole transaction pinned if firmware retained it. */
 		pending = ret || res.result == QSEECOM_RESULT_INCOMPLETE ||
 			  res.result == QSEECOM_RESULT_BLOCKED_ON_LISTENER || res.result == 3;
-		pr_warn_ratelimited("PBAM00 Keymaster version: SCM %d result %#llx type %#llx\n",
+		pr_warn_ratelimited("PBAM00 Keymaster exchange: SCM %d result %#llx type %#llx\n",
 				    ret, res.result, res.resp_type);
 		return ret ?: -EIO;
 	}
 	dma_rmb();
-	memset(reply, 0, sizeof(*reply));
-	memcpy(reply, frame + req_len, set ? sizeof(reply->status) : sizeof(*reply));
+	memcpy(reply, frame + req_len, reply_len);
 	return 0;
 }
