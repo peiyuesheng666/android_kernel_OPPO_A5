@@ -40,6 +40,17 @@
 			no-map;
 		};
 
+		/* A.35 QSEECom uses ordinary contiguous DMA buffers below 4 GiB.
+		 * Keep them separate from the fixed secure firmware reservation.
+		 */
+		a5-qsee-shm {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0 0x1000000>;
+			alignment = <0 0x400000>;
+			alloc-ranges = <0 0x80000000 0 0x80000000>;
+		};
+
 		/* Leave upstream Venus at 0x91400000; move only A5 logging.
 		 * 0x93f00000 is RAM on this PBAM00 and outside firmware,
 		 * splash, Venus, MBA and remote-filesystem reservations.

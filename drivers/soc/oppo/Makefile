@@ -6,3 +6,4 @@ obj-$(CONFIG_OPPO_A5_LCDB) += a5_lcdb.o
 obj-$(CONFIG_KSU) += sukisu/kernel/
 obj-$(CONFIG_OPPO_A5_LK_IDENTITY) += a5_lk_identity.o
 obj-$(CONFIG_OPPO_A5_BOOTLOG) += a5_cache_trace.o
+obj-$(CONFIG_OPPO_A5_QSEE_COMPAT) += a5_qsee.o a5_ion.o

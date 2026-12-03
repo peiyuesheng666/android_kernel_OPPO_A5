@@ -101,3 +101,8 @@ CONFIG_OPPO_A5_LK_IDENTITY=y
 
 # Android init labels tmpfs nodes before loading the second stage.
 CONFIG_TMPFS_XATTR=y
+
+# A.35 QSEECom control and contiguous shared buffers.
+CONFIG_QCOM_QSEECOM=y
+CONFIG_DMABUF_HEAPS_CMA=y
+CONFIG_OPPO_A5_QSEE_COMPAT=y

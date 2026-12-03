@@ -30,4 +30,11 @@ config OPPO_A5_LCDB
 	  Register the A5 PMI632 LCDB LDO/NCP rails while preserving the
 	  voltages programmed by LK.  This is an A5-only display dependency.
 
+config OPPO_A5_QSEE_COMPAT
+	bool "OPPO A5 QSEECom userspace ABI"
+	depends on ARM64 && OF && QCOM_QSEECOM && DMABUF_HEAPS_CMA=y
+	help
+	  Support the legacy A.35 QSEECom control ABI and ION DMA buffers
+	  used by the PBAM00 security HALs.
+
 source "drivers/soc/oppo/sukisu/kernel/Kconfig"
