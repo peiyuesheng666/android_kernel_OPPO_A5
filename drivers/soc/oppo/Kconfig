@@ -38,3 +38,10 @@ config OPPO_A5_QSEE_COMPAT
 	  used by the PBAM00 security HALs.
 
 source "drivers/soc/oppo/sukisu/kernel/Kconfig"
+
+config OPPO_A5_SELINUX_TRACE
+    bool "OPPO A5 initial SELinux filesystem observation"
+    depends on OPPO_A5_BOOTGUARD && KPROBES && SECURITY_SELINUX
+    help
+      Observe entry/return of initial-policy filesystem setup while the
+      PBAM00 bootguard is armed. Diagnostic only; does not change policy.
