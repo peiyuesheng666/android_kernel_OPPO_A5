@@ -2,8 +2,8 @@
 /* Built in the SCM translation unit to share its lock and coherent TZ pool. */
 #include "a5_keymaster.h"
 
-/* The PBAM00 firmware uses the QSEE send-with-allowlist protocol. Version
- * negotiation carries no external FDs. Its four sglist entries are zero.
+/* The PBAM00 firmware uses the QSEE send-with-allowlist protocol. Inline
+ * SEND_CMD exchanges carry no external FDs; their four sglist entries are zero.
  */
 int a5_scm_keymaster_exchange(u32 app_id, const void *request, size_t req_len,
                              void *reply, size_t reply_len)
@@ -60,5 +60,6 @@ int a5_scm_keymaster_exchange(u32 app_id, const void *request, size_t req_len,
 	}
 	dma_rmb();
 	memcpy(reply, frame + req_len, reply_len);
+	memzero_explicit(frame, size + sg_size);
 	return 0;
 }

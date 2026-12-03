@@ -192,15 +192,11 @@ struct a5_send32 { __u32 req, req_len, rsp, rsp_len; };
 
 static long a5_km_send(struct a5_session *s, unsigned int cmd, void __user *arg)
 {
-	static const __le32 set_version[] = {
-		cpu_to_le32(A5_KM_SET_VERSION), cpu_to_le32(3), cpu_to_le32(1),
-		cpu_to_le32(3), cpu_to_le32(1), 0,
-	};
-	struct a5_km_version_reply reply;
+	__le32 *request __free(kfree_sensitive) = NULL;
+	struct a5_km_version_reply *version;
+	void *reply __free(kfree_sensitive) = NULL;
 	struct a5_send64 msg;
 	struct a5_send32 small;
-	__le32 req[9];
-	size_t reply_len;
 	u32 command;
 	int ret;
 
@@ -220,60 +216,38 @@ static long a5_km_send(struct a5_session *s, unsigned int cmd, void __user *arg)
 	    msg.rsp < msg.req || msg.rsp - msg.req != msg.req_len ||
 	    msg.rsp_len > s->mem.len - msg.req_len)
 		return -EINVAL;
-	/* A.35 may register additional space after the version exchange. */
-	if ((msg.req_len != sizeof(req[0]) && msg.req_len != sizeof(set_version) &&
-	     msg.req_len != sizeof(req)) ||
-	    msg.rsp_len != A5_KM_VERSION_FRAME_SIZE - msg.req_len) {
-		pr_info_ratelimited("PBAM00 Keymaster: unsupported version frame (mem %u, req %u, rsp %u)\n",
-				    s->mem.len, msg.req_len, msg.rsp_len);
-		return -EOPNOTSUPP;
-	}
-	if (!a5_mapping_matches(s->mem.buf, s->mem.user_base, s->mem.len) ||
-	    copy_from_user(req, u64_to_user_ptr(msg.req), msg.req_len))
+	/* SEND_CMD carries an inline serialized request and response, unlike
+	 * SEND_MODFD_CMD, which requires translating external DMA buffers.
+	 * Keep the original A.35 frame limit and snapshot userspace before SCM.
+	 */
+	if (msg.req_len < sizeof(*request) ||
+	    msg.req_len > A5_KM_VERSION_FRAME_SIZE - sizeof(__le32) ||
+	    msg.rsp_len != A5_KM_VERSION_FRAME_SIZE - msg.req_len)
+		return -EINVAL;
+	if (!a5_mapping_matches(s->mem.buf, s->mem.user_base, s->mem.len))
 		return -EFAULT;
-	command = le32_to_cpu(req[0]);
-	switch (command) {
-	case A5_KM_GET_VERSION:
-		if (msg.req_len != sizeof(req[0]))
-			return -EINVAL;
-		reply_len = sizeof(reply);
-		break;
-	case A5_KM_SET_VERSION:
-		if (msg.req_len != sizeof(set_version) ||
-		    memcmp(req, set_version, sizeof(set_version)))
-			return -EINVAL;
-		reply_len = sizeof(reply.status);
-		break;
-	case A5_KM_CONFIGURE:
-		/* A.35 serializes two 12-byte UINT records after its header.
-		 * OS version and patch level come from the actual vendor request.
-		 * No pointers or external buffers are allowed in this exchange.
-		 */
-		if (msg.req_len != sizeof(req) || req[1] != cpu_to_le32(12) ||
-		    req[2] != cpu_to_le32(2) || req[3] != cpu_to_le32(0x300002c1) ||
-		    req[6] != cpu_to_le32(0x300002c2))
-			return -EINVAL;
-		reply_len = sizeof(reply.status);
-		break;
-	default:
-		pr_info_ratelimited("PBAM00 Keymaster: unsupported command %#x (%u bytes)\n",
-				    command, msg.req_len);
-		return -EOPNOTSUPP;
-	}
-	memset(&reply, 0, sizeof(reply));
-	ret = a5_scm_keymaster_exchange(s->keymaster_id, req, msg.req_len, &reply, reply_len);
+	request = kmalloc(msg.req_len, GFP_KERNEL);
+	reply = kzalloc(msg.rsp_len, GFP_KERNEL);
+	if (!request || !reply)
+		return -ENOMEM;
+	if (copy_from_user(request, u64_to_user_ptr(msg.req), msg.req_len))
+		return -EFAULT;
+	command = le32_to_cpu(request[0]);
+	ret = a5_scm_keymaster_exchange(s->keymaster_id, request, msg.req_len,
+				       reply, msg.rsp_len);
 	if (ret) {
 		pr_info_ratelimited("PBAM00 Keymaster: command %#x transport returned %d\n",
 				    command, ret);
 		return ret;
 	}
+	version = reply;
 	pr_notice_ratelimited("PBAM00 Keymaster: command %#x firmware status %d\n",
-			     command, (s32)le32_to_cpu(reply.status));
-	if (command == A5_KM_GET_VERSION && !reply.status)
+			     command, (s32)le32_to_cpu(version->status));
+	if (command == A5_KM_GET_VERSION && msg.rsp_len >= sizeof(*version) && !version->status)
 		pr_notice_ratelimited("PBAM00 Keymaster: API %u.%u TA %u.%u\n",
-			le32_to_cpu(reply.api_major), le32_to_cpu(reply.api_minor),
-			le32_to_cpu(reply.ta_major), le32_to_cpu(reply.ta_minor));
-	return copy_to_user(u64_to_user_ptr(msg.rsp), &reply, reply_len) ? -EFAULT : 0;
+			le32_to_cpu(version->api_major), le32_to_cpu(version->api_minor),
+			le32_to_cpu(version->ta_major), le32_to_cpu(version->ta_minor));
+	return copy_to_user(u64_to_user_ptr(msg.rsp), reply, msg.rsp_len) ? -EFAULT : 0;
 }
 
 static long a5_qsee_ioctl(struct file *file, unsigned int cmd, unsigned long addr)
