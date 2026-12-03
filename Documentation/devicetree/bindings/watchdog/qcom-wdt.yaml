@@ -90,6 +90,13 @@ properties:
     minItems: 1
     maxItems: 5
 
+  oppo,a5-boot-watchdog:
+    type: boolean
+    description:
+      On OPPO PBAM00, force the KPSS watchdog to start before userspace.
+      The A5 driver arms it only after the boot guard and PMIC Recovery
+      warm-reset route are both ready.
+
   sram:
     maxItems: 1
     description:

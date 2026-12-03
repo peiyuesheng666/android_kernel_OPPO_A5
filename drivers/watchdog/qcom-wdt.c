@@ -12,6 +12,8 @@
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/watchdog.h>
+#include "../soc/oppo/a5_bootguard.h"
+#include "../soc/oppo/a5_reset.h"
 
 enum wdt_reg {
 	WDT_RST,
@@ -52,6 +54,7 @@ struct qcom_wdt {
 	unsigned long		rate;
 	void __iomem		*base;
 	const u32		*layout;
+	bool			a5_boot_watchdog;
 };
 
 static void __iomem *wdt_addr(struct qcom_wdt *wdt, enum wdt_reg reg)
@@ -256,12 +259,28 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	u32 percpu_offset;
 	int irq, ret;
 	struct clk *clk;
+	bool force_a5_watchdog;
+	bool watchdog_was_running;
 
 	data = of_device_get_match_data(dev);
 	if (!data) {
 		dev_err(dev, "Unsupported QCOM WDT module\n");
 		return -ENODEV;
 	}
+	/*
+	 * PBAM00 arms its hardware watchdog only when both parts of the
+	 * Recovery route are live: the early boot guard and the PMIC warm-reset
+	 * target. Defer probing until the reset driver has prearmed PON.
+	 */
+	force_a5_watchdog = of_property_read_bool(np,
+						 "oppo,a5-boot-watchdog") &&
+		a5_bootguard_is_armed();
+	if (force_a5_watchdog && !a5_reset_is_ready())
+		return dev_err_probe(dev, -EPROBE_DEFER,
+				     "waiting for PBAM00 Recovery reset path\n");
+	if (of_property_read_bool(np, "oppo,a5-boot-watchdog") &&
+	    !force_a5_watchdog)
+		dev_notice(dev, "PBAM00 Recovery guard is not armed; not forcing watchdog\n");
 
 	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
 	if (!wdt)
@@ -326,6 +345,7 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	wdt->wdd.max_timeout = data->max_tick_count / wdt->rate;
 	wdt->wdd.parent = dev;
 	wdt->layout = data->offset;
+	wdt->a5_boot_watchdog = force_a5_watchdog;
 
 	ret = qcom_wdt_get_bootstatus(dev, wdt, data);
 	if (ret)
@@ -345,14 +365,29 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	 * might use different ones and set running bit
 	 * to inform the WDT subsystem to ping the WDT
 	 */
-	if (qcom_wdt_is_running(&wdt->wdd)) {
-		qcom_wdt_start(&wdt->wdd);
+	watchdog_was_running = qcom_wdt_is_running(&wdt->wdd);
+	if (watchdog_was_running || force_a5_watchdog) {
+		ret = qcom_wdt_start(&wdt->wdd);
+		if (ret)
+			return dev_err_probe(dev, ret, "failed to arm watchdog\n");
 		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
 	}
 
+	if (force_a5_watchdog) {
+		watchdog_set_nowayout(&wdt->wdd, true);
+		watchdog_stop_ping_on_suspend(&wdt->wdd);
+	}
+
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
-	if (ret)
+	if (ret) {
+		if (force_a5_watchdog && !watchdog_was_running)
+			qcom_wdt_stop(&wdt->wdd);
 		return ret;
+	}
+	if (force_a5_watchdog)
+		dev_notice(dev, "PBAM00 hardware watchdog armed before userspace (%u s, bark %u s)\n",
+			   wdt->wdd.timeout, wdt->wdd.timeout -
+			   wdt->wdd.pretimeout);
 
 	platform_set_drvdata(pdev, wdt);
 	return 0;
@@ -362,8 +397,8 @@ static int __maybe_unused qcom_wdt_suspend(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
-		qcom_wdt_stop(&wdt->wdd);
+	if (watchdog_active(&wdt->wdd) || wdt->a5_boot_watchdog)
+		return qcom_wdt_stop(&wdt->wdd);
 
 	return 0;
 }
@@ -372,8 +407,8 @@ static int __maybe_unused qcom_wdt_resume(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
-		qcom_wdt_start(&wdt->wdd);
+	if (watchdog_active(&wdt->wdd) || wdt->a5_boot_watchdog)
+		return qcom_wdt_start(&wdt->wdd);
 
 	return 0;
 }
