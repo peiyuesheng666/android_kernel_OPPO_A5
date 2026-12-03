@@ -220,18 +220,27 @@ static long a5_km_send(struct a5_session *s, unsigned int cmd, void __user *arg)
 	    msg.rsp_len > s->mem.len - msg.req_len)
 		return -EINVAL;
 	if (s->mem.len != 0xa000 || msg.rsp_len != 0xa000 - msg.req_len ||
-	    (msg.req_len != sizeof(req[0]) && msg.req_len != sizeof(req)))
+	    (msg.req_len != sizeof(req[0]) && msg.req_len != sizeof(req))) {
+		pr_info_ratelimited("PBAM00 Keymaster: unsupported version frame (mem %u, req %u, rsp %u)\n",
+				    s->mem.len, msg.req_len, msg.rsp_len);
 		return -EOPNOTSUPP;
+	}
 	if (!a5_mapping_matches(s->mem.buf, s->mem.user_base, s->mem.len) ||
 	    copy_from_user(req, u64_to_user_ptr(msg.req), msg.req_len))
 		return -EFAULT;
 	set = msg.req_len == sizeof(req);
 	if ((set && memcmp(req, set_version, sizeof(req))) ||
-	    (!set && req[0] != cpu_to_le32(A5_KM_GET_VERSION)))
+	    (!set && req[0] != cpu_to_le32(A5_KM_GET_VERSION))) {
+		pr_info_ratelimited("PBAM00 Keymaster: unsupported message in %u-byte request\n",
+				    msg.req_len);
 		return -EOPNOTSUPP;
+	}
 	ret = a5_scm_keymaster_version(s->keymaster_id, set, &reply);
-	if (ret)
+	if (ret) {
+		pr_info_ratelimited("PBAM00 Keymaster: %s version transport returned %d\n",
+				    set ? "set" : "get", ret);
 		return ret;
+	}
 	return copy_to_user(u64_to_user_ptr(msg.rsp), &reply,
 			    set ? sizeof(reply.status) : sizeof(reply)) ? -EFAULT : 0;
 }
