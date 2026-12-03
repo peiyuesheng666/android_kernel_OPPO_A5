@@ -4,6 +4,7 @@
  * ramoops/panic handling remains responsible for atomic crash capture.
  */
 #include "a5_bootguard.h"
+#include <linux/completion.h>
 #include <linux/hex.h>
 #include <linux/of.h>
 #include <linux/panic_notifier.h>
@@ -31,6 +32,7 @@
 #define LOG_START ((64 - 2) * 1024 * 1024ULL)
 #define A5_LOG_MODE (BLK_OPEN_READ | BLK_OPEN_WRITE)
 static DEFINE_MUTEX(a5_log_lock);
+static DECLARE_COMPLETION(a5_archived_bank_acked);
 static atomic_t a5_panicking = ATOMIC_INIT(0);
 static bool enabled, a5_final_committed;
 static struct block_device *a5_bdev;
@@ -355,6 +357,8 @@ out:
 	pr_notice("A5LOGPART: explicit ACK bank=%u generation=%llu status=%d\n",
 		  bank, generation, ret);
 	mutex_unlock(&a5_log_lock);
+	if (!ret)
+		complete(&a5_archived_bank_acked);
 	return ret ? ret : count;
 }
 
@@ -411,7 +415,8 @@ static int a5_log_thread(void *unused)
 		ret = a5_snapshot(A5P_PERIODIC);
 		if (ret)
 			pr_err_ratelimited("A5LOGPART: snapshot unavailable status=%d (protected evidence is never overwritten)\n", ret);
-		msleep(periodic_round < 120 && !ret ? 250 : 5000);
+		wait_for_completion_timeout(&a5_archived_bank_acked,
+			msecs_to_jiffies(periodic_round < 120 && !ret ? 250 : 5000));
 		if (periodic_round < 120)
 			periodic_round++;
 	}
