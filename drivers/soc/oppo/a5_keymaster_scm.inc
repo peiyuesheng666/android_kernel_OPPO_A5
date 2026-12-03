@@ -13,7 +13,7 @@ int a5_scm_keymaster_version(u32 app_id, bool set, struct a5_km_version_reply *r
 	};
 	static void *frame;
 	static bool pending;
-	const size_t size = 0xa000, sg_size = 32;
+	const size_t size = A5_KM_VERSION_FRAME_SIZE, sg_size = 32;
 	size_t req_len = set ? sizeof(set_req) : sizeof(__le32);
 	struct qcom_scm_desc desc = {
 		.owner = QSEECOM_TZ_OWNER_TZ_APPS,

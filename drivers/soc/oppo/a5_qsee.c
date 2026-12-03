@@ -219,8 +219,9 @@ static long a5_km_send(struct a5_session *s, unsigned int cmd, void __user *arg)
 	    msg.rsp < msg.req || msg.rsp - msg.req != msg.req_len ||
 	    msg.rsp_len > s->mem.len - msg.req_len)
 		return -EINVAL;
-	if (s->mem.len != 0xa000 || msg.rsp_len != 0xa000 - msg.req_len ||
-	    (msg.req_len != sizeof(req[0]) && msg.req_len != sizeof(req))) {
+	/* A.35 may register additional space after the version exchange. */
+	if ((msg.req_len != sizeof(req[0]) && msg.req_len != sizeof(req)) ||
+	    msg.rsp_len != A5_KM_VERSION_FRAME_SIZE - msg.req_len) {
 		pr_info_ratelimited("PBAM00 Keymaster: unsupported version frame (mem %u, req %u, rsp %u)\n",
 				    s->mem.len, msg.req_len, msg.rsp_len);
 		return -EOPNOTSUPP;
