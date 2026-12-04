@@ -1417,6 +1417,7 @@ config TOUCHSCREEN_HIMAX_HX83112B
 config TOUCHSCREEN_OPPO_A5_S6D7AT0
 	tristate "OPPO A5 PBAM00 Samsung S6D7AT0 touchscreen"
 	depends on I2C && OF && ARCH_QCOM
+	depends on DRM_PANEL
 	help
 	  Input FIFO support for the measured PBAM00 BOE S6D7AT0 incell
 	  controller. Uses the existing panel power and firmware handoff.

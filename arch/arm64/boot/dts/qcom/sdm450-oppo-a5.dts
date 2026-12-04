@@ -284,6 +284,7 @@
 
 	touchscreen@48 {
 		compatible = "oppo,pbam00-s6d7at0";
+		panel = <&a5_incell_panel>;
 		reg = <0x48>;
 		interrupt-parent = <&tlmm>;
 		interrupts = <65 IRQ_TYPE_LEVEL_LOW>;

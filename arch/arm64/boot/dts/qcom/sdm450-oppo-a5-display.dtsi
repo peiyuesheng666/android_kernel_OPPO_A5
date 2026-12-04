@@ -19,7 +19,9 @@
 	pinctrl-0 = <&a5_dsi_default &a5_dsi_te>;
 	pinctrl-1 = <&a5_dsi_sleep &a5_dsi_te>;
 
-	panel@0 {
+	a5_incell_panel: panel@0 {
+		/* Keep the signed LK phandle graph unchanged. */
+		phandle = <0x6000a>;
 		compatible = "oppo,a5-boe-lsi7at0";
 		reg = <0>;
 		lab-supply = <&a5_lcdb_ldo>;

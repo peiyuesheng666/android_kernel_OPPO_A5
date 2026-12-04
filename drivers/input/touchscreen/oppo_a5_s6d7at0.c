@@ -7,13 +7,17 @@
  * or update the controller's flash while taking over the input FIFO.
  */
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/pm.h>
+
+#include <drm/drm_panel.h>
 
 #define A5_SENSE_ON             0x10
 #define A5_SENSE_OFF            0x11
@@ -34,6 +38,9 @@
 struct a5_touch {
 	struct i2c_client *client;
 	struct input_dev *input;
+	struct drm_panel_follower follower;
+	struct mutex state_lock;
+	bool panel_ready, opened, irq_on, suspended;
 	struct touchscreen_properties prop;
 	u8 events[A5_MAX_EVENTS * A5_EVENT_SIZE];
 };
@@ -133,7 +140,7 @@ static irqreturn_t a5_touch_irq(int irq, void *data)
 			   e[1] == 0 && e[2] == 0x20) {
 			/* OEM watchdog boot-complete event: restore sensing. */
 			a5_touch_release_all(ts);
-			ret = a5_touch_start(ts);
+			ret = READ_ONCE(ts->opened) ? a5_touch_start(ts) : 0;
 			if (ret)
 				goto read_error;
 			break;
@@ -157,23 +164,115 @@ read_error:
 	return IRQ_HANDLED;
 }
 
+/* Called only after the panel owns and completes the shared reset/power sequence. */
+static int a5_touch_identify(struct a5_touch *ts)
+{
+	u8 id[3], boot, integrity, functions;
+	int ret;
+
+	ret = a5_touch_read(ts, A5_DEVICE_ID, id, sizeof(id));
+	if (ret)
+		return ret;
+	if (id[0] != 0xac || id[1] != 0x7a || id[2] != 0x70)
+		return -ENODEV;
+	ret = a5_touch_read(ts, A5_BOOT_STATUS, &boot, 1);
+	if (ret)
+		return ret;
+	ret = a5_touch_read(ts, A5_INTEGRITY, &integrity, 1);
+	if (ret)
+		return ret;
+	if (boot != 0x20 || !(integrity & 0x80))
+		return -EAGAIN;
+	ret = a5_touch_read(ts, A5_TOUCH_FUNCTION, &functions, 1);
+	if (ret)
+		return ret;
+	return i2c_smbus_write_byte_data(ts->client, A5_TOUCH_FUNCTION, functions | BIT(0));
+}
+
+static int a5_touch_panel_prepared(struct drm_panel_follower *follower)
+{
+	struct a5_touch *ts = container_of(follower, struct a5_touch, follower);
+	int ret, attempt;
+
+	mutex_lock(&ts->state_lock);
+	/* The incell MCU may still finish booting after the shared reset. */
+	for (attempt = 0; attempt < 10; attempt++) {
+		ret = a5_touch_identify(ts);
+		if (!ret || (ret != -EIO && ret != -EREMOTEIO &&
+			     ret != -ENXIO && ret != -EAGAIN))
+			break;
+		msleep(20);
+	}
+	if (ret)
+		goto out;
+	ret = ts->opened && !ts->suspended ? a5_touch_start(ts) :
+		i2c_smbus_write_byte(ts->client, A5_SENSE_OFF);
+	if (ret)
+		goto out;
+	ts->panel_ready = true;
+	if (!ts->suspended) {
+		enable_irq(ts->client->irq);
+		ts->irq_on = true;
+	}
+	dev_info(&ts->client->dev, "S6D7AT0 AC7A70 ready after panel reset, 10 slots\n");
+out:
+	mutex_unlock(&ts->state_lock);
+	if (ret)
+		dev_err(&ts->client->dev, "touch initialization after panel reset failed: %d\n", ret);
+	return ret;
+}
+
+static int a5_touch_panel_unpreparing(struct drm_panel_follower *follower)
+{
+	struct a5_touch *ts = container_of(follower, struct a5_touch, follower);
+
+	mutex_lock(&ts->state_lock);
+	if (ts->irq_on) {
+		disable_irq(ts->client->irq);
+		ts->irq_on = false;
+	}
+	if (ts->panel_ready && !ts->suspended)
+		i2c_smbus_write_byte(ts->client, A5_SENSE_OFF);
+	ts->panel_ready = false;
+	a5_touch_release_all(ts);
+	mutex_unlock(&ts->state_lock);
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs a5_touch_panel_funcs = {
+	.panel_prepared = a5_touch_panel_prepared,
+	.panel_unpreparing = a5_touch_panel_unpreparing,
+};
+
 static int a5_touch_open(struct input_dev *input)
 {
-	return a5_touch_start(input_get_drvdata(input));
+	struct a5_touch *ts = input_get_drvdata(input);
+	int ret = 0;
+
+	mutex_lock(&ts->state_lock);
+	if (ts->panel_ready && !ts->suspended)
+		ret = a5_touch_start(ts);
+	if (!ret)
+		ts->opened = true;
+	mutex_unlock(&ts->state_lock);
+	return ret;
 }
 
 static void a5_touch_close(struct input_dev *input)
 {
 	struct a5_touch *ts = input_get_drvdata(input);
 
-	i2c_smbus_write_byte(ts->client, A5_SENSE_OFF);
+	mutex_lock(&ts->state_lock);
+	ts->opened = false;
+	if (ts->panel_ready && !ts->suspended)
+		i2c_smbus_write_byte(ts->client, A5_SENSE_OFF);
+	mutex_unlock(&ts->state_lock);
 }
 
 static int a5_touch_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct a5_touch *ts;
-	u8 id[3], boot, integrity, functions;
 	int ret;
 
 	if (!of_machine_is_compatible("oppo,pbam00"))
@@ -191,32 +290,7 @@ static int a5_touch_probe(struct i2c_client *client)
 	ts->client = client;
 	i2c_set_clientdata(client, ts);
 
-	ret = a5_touch_read(ts, A5_DEVICE_ID, id, sizeof(id));
-	if (ret)
-		return dev_err_probe(dev, ret, "cannot read touch ID\n");
-	if (id[0] != 0xac || id[1] != 0x7a || id[2] != 0x70)
-		return dev_err_probe(dev, -ENODEV, "unexpected ID %3ph\n", id);
-	ret = a5_touch_read(ts, A5_BOOT_STATUS, &boot, 1);
-	if (ret)
-		return ret;
-	ret = a5_touch_read(ts, A5_INTEGRITY, &integrity, 1);
-	if (ret)
-		return ret;
-	if (boot != 0x20 || !(integrity & 0x80))
-		return dev_err_probe(dev, -ENODEV,
-				     "touch firmware not ready: %02x/%02x\n",
-				     boot, integrity);
-
-	/* Preserve the measured OEM feature byte; only enable touch bit. */
-	ret = a5_touch_read(ts, A5_TOUCH_FUNCTION, &functions, 1);
-	if (ret)
-		return ret;
-	ret = i2c_smbus_write_byte_data(client, A5_TOUCH_FUNCTION, functions | BIT(0));
-	if (ret)
-		return ret;
-	ret = i2c_smbus_write_byte(client, A5_CLEAR_FIFO);
-	if (ret)
-		return ret;
+	mutex_init(&ts->state_lock);
 
 	ts->input = devm_input_allocate_device(dev);
 	if (!ts->input)
@@ -237,39 +311,59 @@ static int a5_touch_probe(struct i2c_client *client)
 		return ret;
 
 	ret = devm_request_threaded_irq(dev, client->irq, NULL, a5_touch_irq,
-					IRQF_ONESHOT, dev_name(dev), ts);
+					IRQF_ONESHOT | IRQF_NO_AUTOEN, dev_name(dev), ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot request touch IRQ\n");
 	ret = input_register_device(ts->input);
 	if (ret)
 		return ret;
 
-	dev_info(dev, "S6D7AT0 ID %3ph boot=%02x integrity=%02x, 10 contacts\n",
-		 id, boot, integrity);
+	ts->follower.funcs = &a5_touch_panel_funcs;
+	ret = devm_drm_panel_add_follower(dev, &ts->follower);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot follow incell panel power\n");
 	return 0;
 }
 
 static int a5_touch_suspend(struct device *dev)
 {
 	struct a5_touch *ts = dev_get_drvdata(dev);
-	int ret;
+	int ret = 0;
 
-	disable_irq(ts->client->irq);
-	ret = i2c_smbus_write_byte(ts->client, A5_SENSE_OFF);
-	if (ret) {
-		enable_irq(ts->client->irq);
-		return ret;
+	mutex_lock(&ts->state_lock);
+	if (ts->irq_on) {
+		disable_irq(ts->client->irq);
+		ts->irq_on = false;
 	}
-	a5_touch_release_all(ts);
-	return 0;
+	if (ts->panel_ready)
+		ret = i2c_smbus_write_byte(ts->client, A5_SENSE_OFF);
+	if (ret && ts->panel_ready) {
+		enable_irq(ts->client->irq);
+		ts->irq_on = true;
+	} else {
+		ts->suspended = true;
+		a5_touch_release_all(ts);
+	}
+	mutex_unlock(&ts->state_lock);
+	return ret;
 }
 
 static int a5_touch_resume(struct device *dev)
 {
 	struct a5_touch *ts = dev_get_drvdata(dev);
-	int ret = a5_touch_start(ts);
+	int ret = 0;
 
-	enable_irq(ts->client->irq);
+	mutex_lock(&ts->state_lock);
+	if (ts->panel_ready && ts->opened)
+		ret = a5_touch_start(ts);
+	if (!ret) {
+		ts->suspended = false;
+		if (ts->panel_ready && !ts->irq_on) {
+			enable_irq(ts->client->irq);
+			ts->irq_on = true;
+		}
+	}
+	mutex_unlock(&ts->state_lock);
 	return ret;
 }
 
