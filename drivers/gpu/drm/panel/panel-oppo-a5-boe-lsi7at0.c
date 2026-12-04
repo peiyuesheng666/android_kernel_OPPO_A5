@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* OPPO A5 PBAM00 BOE LSI7AT0 720p video-mode panel. */
 
+#include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
@@ -24,6 +26,8 @@
 struct a5_panel {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
+	struct mutex backlight_lock;
+	bool backlight_active;
 	struct regulator_bulk_data supplies[2];
 	struct gpio_desc *reset_gpio;
 	u32 reset_seq[12];
@@ -56,6 +60,34 @@ static ssize_t a5_panel_generic_long_write(struct mipi_dsi_device *dsi,
 
 	return host->ops->transfer(host, &msg);
 }
+
+/* Same 0..2047 scale and BOE wire order as the verified A5 4.19 driver. */
+static u16 a5_panel_brightness_code(unsigned int brightness)
+{
+	brightness = min(brightness, 2047U);
+	if (brightness && brightness < 20)
+		brightness = 20;
+	return DIV_ROUND_CLOSEST(brightness * 4095, 2047) << 4;
+}
+
+static int a5_panel_update_backlight(struct backlight_device *backlight)
+{
+	struct a5_panel *ctx = bl_get_data(backlight);
+	u16 code = a5_panel_brightness_code(backlight_get_brightness(backlight));
+	u8 command[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS, code >> 8, code & 0xff };
+	ssize_t ret = 0;
+
+	mutex_lock(&ctx->backlight_lock);
+	/* DRM reapplies the saved level after enable; never access a powered-off DSI. */
+	if (ctx->backlight_active)
+		ret = mipi_dsi_dcs_write_buffer(ctx->dsi, command, sizeof(command));
+	mutex_unlock(&ctx->backlight_lock);
+	return ret < 0 ? ret : 0;
+}
+
+static const struct backlight_ops a5_panel_backlight_ops = {
+	.update_status = a5_panel_update_backlight,
+};
 
 static int a5_panel_reset(struct a5_panel *ctx)
 {
@@ -169,9 +201,26 @@ static int a5_panel_unprepare(struct drm_panel *panel)
 	return regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 }
 
+static int a5_panel_enable(struct drm_panel *panel)
+{
+	struct a5_panel *ctx = to_a5_panel(panel);
+
+	mutex_lock(&ctx->backlight_lock);
+	ctx->backlight_active = true;
+	mutex_unlock(&ctx->backlight_lock);
+	return 0;
+}
+
 static int a5_panel_disable(struct drm_panel *panel)
 {
-	return a5_panel_send_cmds(to_a5_panel(panel), "oppo,dsi-off-command");
+	struct a5_panel *ctx = to_a5_panel(panel);
+	int ret;
+
+	mutex_lock(&ctx->backlight_lock);
+	ctx->backlight_active = false;
+	ret = a5_panel_send_cmds(ctx, "oppo,dsi-off-command");
+	mutex_unlock(&ctx->backlight_lock);
+	return ret;
 }
 
 static int a5_panel_get_modes(struct drm_panel *panel,
@@ -194,6 +243,7 @@ static int a5_panel_get_modes(struct drm_panel *panel,
 static const struct drm_panel_funcs a5_panel_funcs = {
 	.prepare = a5_panel_prepare,
 	.unprepare = a5_panel_unprepare,
+	.enable = a5_panel_enable,
 	.disable = a5_panel_disable,
 	.get_modes = a5_panel_get_modes,
 };
@@ -206,6 +256,12 @@ static int a5_panel_probe(struct mipi_dsi_device *dsi)
 	struct device_node *timings_np;
 	struct videomode vm;
 	u32 width_mm = 0, height_mm = 0;
+	u32 max_brightness, dcs_max_brightness;
+	struct backlight_properties bl_props = {
+		.type = BACKLIGHT_RAW,
+		.max_brightness = 2047,
+		.brightness = 2047,
+	};
 	int count, ret;
 
 	ctx = devm_drm_panel_alloc(dev, struct a5_panel, panel,
@@ -213,6 +269,7 @@ static int a5_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
+	mutex_init(&ctx->backlight_lock);
 	ctx->supplies[0].supply = "lab";
 	ctx->supplies[1].supply = "ibb";
 	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(ctx->supplies),
@@ -267,11 +324,23 @@ static int a5_panel_probe(struct mipi_dsi_device *dsi)
 	/* Match 4.19 qcom,mdss-dsi-h-sync-pulse = <1> (HSA/HE pulses). */
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
 			  MIPI_DSI_MODE_VIDEO_HSE | MIPI_DSI_MODE_LPM;
-	/* No backlight phandle is present; do not guess LM3697 channel mapping. */
+	/* PBAM00 BOE uses panel DCS brightness, not guessed LM3697 channels. */
 	if (of_find_property(dev->of_node, "backlight", NULL)) {
 		ret = drm_panel_of_backlight(&ctx->panel);
 		if (ret)
 			return dev_err_probe(dev, ret, "failed to get panel backlight\n");
+	} else {
+		ret = of_property_read_u32(dev->of_node, "oppo,max-brightness",
+					 &max_brightness);
+		ret |= of_property_read_u32(dev->of_node, "oppo,dcs-max-brightness",
+					  &dcs_max_brightness);
+		if (ret || max_brightness != 2047 || dcs_max_brightness != 0xfff0)
+			return dev_err_probe(dev, -EINVAL, "unsupported BOE brightness scale\n");
+		ctx->panel.backlight = devm_backlight_device_register(dev,
+				"panel0-backlight", dev, ctx, &a5_panel_backlight_ops, &bl_props);
+		if (IS_ERR(ctx->panel.backlight))
+			return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
+					     "failed to register DCS backlight\n");
 	}
 
 	/* The MSM DSI host must be powered for the init writes in prepare(). */
