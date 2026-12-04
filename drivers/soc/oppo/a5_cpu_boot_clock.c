@@ -28,6 +28,7 @@ static int a5_cpu_boot_clock_probe(struct platform_device *pdev)
     struct device_node *apcs;
     struct resource apcs_resource;
     struct clk *aux;
+    unsigned long aux_rate;
     u32 c0_cfg, c1_cfg, c1_cmd, value, branch;
     int ret;
 
@@ -61,8 +62,11 @@ static int a5_cpu_boot_clock_probe(struct platform_device *pdev)
     aux = devm_clk_get(dev, "aux");
     if (IS_ERR(aux))
         return dev_err_probe(dev, PTR_ERR(aux), "GPLL0 clock unavailable\n");
-    if (clk_get_rate(aux) != 800000000)
-        return dev_err_probe(dev, -EINVAL, "unrecognized GPLL0 rate\n");
+    /* Fractional PLL recalc returns an integer rounded from the HW ratio. */
+    aux_rate = clk_get_rate(aux);
+    dev_info(dev, "PBAM00_CPU_BOOT_CLOCK: reported auxiliary rate=%lu\n", aux_rate);
+    if (aux_rate < 799000000 || aux_rate > 801000000)
+        return dev_err_probe(dev, -EINVAL, "unrecognized GPLL0 rate=%lu\n", aux_rate);
     c0_cfg = readl(c0 + 4);
     ret = regmap_read(c1, 0x54, &c1_cfg);
     if (ret)
