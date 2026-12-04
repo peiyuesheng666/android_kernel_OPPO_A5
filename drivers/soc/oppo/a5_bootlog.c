@@ -33,6 +33,12 @@
 #define A5_LOG_MODE (BLK_OPEN_READ | BLK_OPEN_WRITE)
 static DEFINE_MUTEX(a5_log_lock);
 static DECLARE_COMPLETION(a5_archived_bank_acked);
+/* IRQ-safe request only: the logger performs block I/O in its own context. */
+void a5_bootlog_kick(void)
+{
+    complete(&a5_archived_bank_acked);
+}
+
 static atomic_t a5_panicking = ATOMIC_INIT(0);
 static bool enabled, a5_final_committed;
 static struct block_device *a5_bdev;

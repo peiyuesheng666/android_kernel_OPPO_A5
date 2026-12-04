@@ -40,8 +40,8 @@ config OPPO_A5_QSEE_COMPAT
 source "drivers/soc/oppo/sukisu/kernel/Kconfig"
 
 config OPPO_A5_SELINUX_TRACE
-    bool "OPPO A5 initial SELinux filesystem observation"
+    bool "OPPO A5 PID 1 execution observation"
     depends on OPPO_A5_BOOTGUARD && KPROBES && SECURITY_SELINUX
     help
-      Observe entry/return of initial-policy filesystem setup while the
+      Observe PID 1 exec stages, commit and terminal paths while the
       PBAM00 bootguard is armed. Diagnostic only; does not change policy.

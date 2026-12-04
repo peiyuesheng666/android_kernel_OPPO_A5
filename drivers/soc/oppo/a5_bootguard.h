@@ -22,5 +22,6 @@ static inline bool a5_bootguard_is_armed(void) { return false; }
 #endif
 void a5_bootguard_reset_ready(void);
 int a5_bootlog_commit(void);
+void a5_bootlog_kick(void);
 void a5_cache_trace_deadline(unsigned int seconds);
 #endif
