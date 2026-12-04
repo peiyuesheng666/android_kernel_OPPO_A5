@@ -57,7 +57,7 @@ static inline s64 div64_s64(s64 a, s64 b) { return a/b; }
 #define clamp_t(t,v,l,h) ((t)(v)<(t)(l)?(t)(l):((t)(v)>(t)(h)?(t)(h):(t)(v)))
 #define UA_MS_PER_UAH 3600000LL
 struct a5_profile { int cols, rows; u32 *temp,*soc,*ocv,full_uah; };
-struct a5_qg { struct a5_profile profile; int temperature,sense_scale,learned_uah,capacity; s64 charge_uams; };
+struct a5_qg { struct a5_profile profile; int temperature,sense_scale,learned_uah,capacity; s64 charge_uams; u64 fifo_ms, fifo_batches; };
 """
 main = r"""
 int main(void) {
@@ -69,6 +69,10 @@ int main(void) {
   assert(a5_temperature(972000,&out)==0 && out==0);
   assert(a5_temperature(1631000,&out)==0 && out==-400);
   assert(a5_temperature(1800000,&out)==-ERANGE);
+  a5_integrate_fifo(&q, -5000000LL, 5, 128, 10);
+  assert(q.charge_uams == -64000000000LL && q.fifo_ms==64000 && q.fifo_batches==1);
+  a5_integrate_fifo(&q, 5000000LL, 5, 128, 10);
+  assert(q.charge_uams==0 && q.fifo_ms==128000 && q.fifo_batches==2);
   q.profile.full_uah=4235000;
   q.charge_uams=14910588000000LL; a5_update_capacity(&q); assert(q.capacity==98);
   q.charge_uams=0; a5_update_capacity(&q); assert(q.capacity==0);
@@ -80,6 +84,6 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='a5-battery-math-') as d:
     d=Path(d)
     (d/'test.c').write_text(header+'\n'+(root/'drivers/power/supply/oppo_a5_therm.h').read_text()+'\n'+
-        '\n'.join(function(n) for n in ['a5_voltage','a5_current','a5_temperature','a5_soc_at_temp','a5_soc_from_ocv','a5_full_uams','a5_update_capacity'])+'\n'+main)
+        '\n'.join(function(n) for n in ['a5_voltage','a5_current','a5_temperature','a5_soc_at_temp','a5_soc_from_ocv','a5_full_uams','a5_update_capacity','a5_integrate_fifo'])+'\n'+main)
     subprocess.run(['cc','-std=gnu11','-O2','-fsanitize=undefined','-o',str(d/'test'),str(d/'test.c')],check=True)
     subprocess.run([str(d/'test')],check=True)

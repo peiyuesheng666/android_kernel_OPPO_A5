@@ -13,6 +13,7 @@
 #include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/math64.h>
+#include <linux/log2.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -160,18 +161,69 @@ static void a5_update_capacity(struct a5_qg *qg)
 	qg->capacity = div64_s64(qg->charge_uams * 100 + full / 2, full);
 }
 
-static void a5_seed(struct a5_qg *qg, u16 raw)
+static int a5_fifo_restart(struct a5_qg *qg)
 {
-	int soc = a5_soc_from_ocv(qg, a5_voltage(raw));
+	int ret;
+
+	ret = regmap_update_bits(qg->map, qg->base + QG_HOLD, BIT(0), 0);
+	if (!ret)
+		ret = regmap_update_bits(qg->map, qg->base + QG_HOLD, BIT(0), BIT(0));
+	if (ret)
+		return ret;
+	return regmap_update_bits(qg->map, qg->base + QG_HOLD, BIT(0), 0);
+}
+
+static int a5_fifo_configure(struct a5_qg *qg)
+{
+	u32 length, count, interval, sleep;
+	struct device_node *np = qg->dev->of_node;
+	int ret, release;
+
+	ret = of_property_read_u32(np, "oppo,fifo-length", &length);
+	ret |= of_property_read_u32(np, "oppo,sample-count", &count);
+	ret |= of_property_read_u32(np, "oppo,sample-interval-ms", &interval);
+	ret |= of_property_read_u32(np, "oppo,sleep-entry-fifo-length", &sleep);
+	if (ret || length < 1 || length > 8 || count < 2 || count > 256 ||
+	    !is_power_of_2(count) || interval < 10 || interval > 2550 ||
+	    interval % 10 || sleep < 1 || sleep > length)
+		return -EINVAL;
+	ret = regmap_update_bits(qg->map, qg->base + QG_HOLD, BIT(0), 0);
+	if (!ret)
+		ret = regmap_update_bits(qg->map, qg->base + QG_HOLD, BIT(0), BIT(0));
+	if (ret)
+		return ret;
+	/* A5 4.19 normal S2/S3 sampling; no charger limit or JEITA writes. */
+	ret = regmap_update_bits(qg->map, qg->base + QG_S2_CFG, GENMASK(5, 0),
+				((length - 1) << 3) | (ilog2(count) - 1));
+	if (!ret)
+		ret = regmap_write(qg->map, qg->base + QG_S2_PERIOD, interval / 10);
+	if (!ret)
+		ret = regmap_update_bits(qg->map, qg->base + 0x5d, GENMASK(2, 0), sleep - 1);
+	release = regmap_update_bits(qg->map, qg->base + QG_HOLD, BIT(0), 0);
+	if (ret || release)
+		return ret ?: release;
+	dev_info(qg->dev, "QGauge S2: %u FIFO * %u samples * %ums = %ums\n",
+		 length, count, interval, length * count * interval);
+	return 0;
+}
+
+static int a5_seed(struct a5_qg *qg, u16 raw)
+{
+	int ret, soc = a5_soc_from_ocv(qg, a5_voltage(raw));
 
 	if (raw == 0x8000 || soc < 0 || !qg->present)
-		return;
+		return -ENODATA;
+	/* Start a complete FIFO epoch at the new OCV anchor. */
+	ret = a5_fifo_restart(qg);
+	if (ret)
+		return ret;
 	qg->ocv_uv = a5_voltage(raw);
 	qg->charge_uams = div_s64(a5_full_uams(qg) * soc, 10000);
 	qg->seeded = true;
-	/* A batch straddling a new OCV must not be integrated a second time. */
-	qg->fifo_started = false;
+	/* The next full batch now contains only samples after this anchor. */
+	qg->fifo_started = true;
 	qg->ocv_updates++;
+	return 0;
 }
 
 static int a5_refresh_locked(struct a5_qg *qg)
@@ -260,8 +312,11 @@ static int a5_refresh_locked(struct a5_qg *qg)
 	if (!ret && (sticky & BIT(1))) {
 		ret = a5_read16(qg, qg->base + QG_GOOD_OCV, &ocv);
 		if (!ret) {
-			a5_seed(qg, ocv);
-			regmap_write(qg->map, qg->base + QG_STATUS2, 0);
+			ret = a5_seed(qg, ocv);
+			if (ret && ret != -ENODATA)
+				return ret;
+			if (!ret)
+				regmap_write(qg->map, qg->base + QG_STATUS2, 0);
 		}
 	}
 	if (!qg->seeded && !a5_read16(qg, qg->base + QG_PON_OCV, &ocv)) {
@@ -280,7 +335,9 @@ static int a5_refresh_locked(struct a5_qg *qg)
 				ocv = pbs_ocv;
 			}
 		}
-		a5_seed(qg, ocv);
+		ret = a5_seed(qg, ocv);
+		if (ret && ret != -ENODATA)
+			return ret;
 	}
 	if (qg->seeded)
 		a5_update_capacity(qg);
@@ -299,11 +356,18 @@ static void a5_poll(struct work_struct *work)
 	schedule_delayed_work(&qg->poll, msecs_to_jiffies(5000));
 }
 
+static void a5_integrate_fifo(struct a5_qg *qg, s64 sum, int n, int count, int period)
+{
+	qg->charge_uams += sum * count * period * 10;
+	qg->fifo_ms += (u64)n * count * period * 10;
+	qg->fifo_batches++;
+}
+
 static irqreturn_t a5_fifo_irq(int irq, void *data)
 {
 	struct a5_qg *qg = data;
 	u32 cfg, period;
-	u16 raw;
+	u16 raw, vraw;
 	int ret, n, j, sample_count;
 	s64 sum = 0;
 
@@ -324,16 +388,17 @@ static irqreturn_t a5_fifo_irq(int irq, void *data)
 	n = FIELD_GET(GENMASK(5, 3), cfg) + 1;
 	sample_count = 1 << ((cfg & 7) + 1);
 	for (j = 0; j < n; j++) {
+		ret = a5_read16(qg, qg->base + QG_V_FIFO + j * 2, &vraw);
+		if (ret || vraw == 0x8000)
+			goto release;
 		ret = a5_read16(qg, qg->base + QG_I_FIFO + j * 2, &raw);
 		if (ret || raw == 0x8000)
 			goto release;
 		sum += a5_current(qg, raw);
 	}
-	/* Drop the first batch: it can contain samples preceding our PON seed. */
+	/* Only complete batches from the current OCV epoch are integrated. */
 	if (qg->seeded && qg->fifo_started && period) {
-		qg->charge_uams += sum * sample_count * period * 10;
-		qg->fifo_ms += (u64)n * sample_count * period * 10;
-		qg->fifo_batches++;
+		a5_integrate_fifo(qg, sum, n, sample_count, period);
 	}
 	qg->fifo_started = true;
 release:
@@ -611,6 +676,9 @@ static int a5_qg_probe(struct platform_device *pdev)
 			qg->cycles = sum / 8;
 		}
 	}
+	ret = a5_fifo_configure(qg);
+	if (ret)
+		return dev_err_probe(dev, ret, "QGauge normal sampling configuration failed\n");
 	ret = a5_refresh_locked(qg);
 	if (ret)
 		return dev_err_probe(dev, ret, "Initial physical battery sample failed\n");
