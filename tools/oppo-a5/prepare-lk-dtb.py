@@ -98,7 +98,12 @@ def prepare(source, output):
         legacy_gpu['props']['compatible'] = b'oppo,pbam00-lk-kgsl-placeholder\0'
     # libfdt permits a unit address to be omitted in a path. Put exact /soc
     # first so firmware /soc lookups cannot resolve to ACK /soc@0 instead.
-    root['children'] = {'soc': vendor_soc, **root['children']}
+    # thermal_of scans the first node NAMED thermal-zones globally, even
+    # under disabled firmware /soc. Put the active root zone table first.
+    # No paths, phandles, symbols or thermal properties change. Firmware
+    # /soc still precedes /soc@0, preserving LK's unit-address-free lookup.
+    zones = root['children'].pop('thermal-zones')
+    root['children'] = {'thermal-zones': zones, 'soc': vendor_soc, **root['children']}
     symbols = root['children']['__symbols__']['props']
     aliases = {}
     for name, value in list(symbols.items()):
