@@ -254,3 +254,13 @@
               <0x0b1d1050 0x08>;
     };
 };
+
+/* A5-only boot clock handoff; the shared PLL and voltage are untouched. */
+&soc {
+    cpu-boot-clock@b011050 {
+        compatible = "oppo,pbam00-cpu-boot-clock";
+        reg = <0x0b011050 0x0c>, <0x0b111050 0x0c>;
+        clocks = <&gcc GPLL0>;
+        clock-names = "aux";
+    };
+};

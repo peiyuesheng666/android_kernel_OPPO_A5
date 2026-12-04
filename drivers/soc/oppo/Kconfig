@@ -52,3 +52,11 @@ config OPPO_A5_CPU_CLOCK_SNAPSHOT
     help
       Read the PBAM00 bootloader PLL and cluster mux registers. No clock
       writes, voltage changes or CPU hotplug actions are performed.
+
+config OPPO_A5_CPU_BOOT_CLOCK
+    bool "OPPO A5 second cluster boot auxiliary clock"
+    depends on OPPO_A5_LK_IDENTITY && COMMON_CLK
+    help
+      On PBAM00, vote the already running 800 MHz GPLL0 and switch the
+      second cluster from XO to GPLL0/2. Only the verified firmware mux
+      handoff is accepted. No PLL, voltage, CCI or cpufreq changes.
