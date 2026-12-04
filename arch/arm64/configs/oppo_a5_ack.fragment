@@ -118,3 +118,10 @@ CONFIG_QCOM_WCNSS_CTRL=m
 CONFIG_WLAN_VENDOR_ATH=y
 CONFIG_WCN36XX=m
 CONFIG_BT_QCOMSMD=m
+
+# PBAM00 modem: genuine self-authenticating MSS and SMD QMI transport.
+# Keep vendor drivers modular in the formal profile.
+CONFIG_QCOM_Q6V5_MSS=m
+CONFIG_QRTR=m
+CONFIG_QRTR_SMD=m
+CONFIG_QCOM_SYSMON=m

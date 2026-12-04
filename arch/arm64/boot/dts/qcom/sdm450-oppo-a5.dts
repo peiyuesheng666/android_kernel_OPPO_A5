@@ -269,6 +269,8 @@
 
 #include "sdm450-oppo-a5-wcnss.dtsi"
 
+#include "sdm450-oppo-a5-modem.dtsi"
+
 #include "sdm450-oppo-a5-gpu.dtsi"
 
 /* PBAM00 BOE incell touch: verified OEM I2C3/0x48, IRQ GPIO65.

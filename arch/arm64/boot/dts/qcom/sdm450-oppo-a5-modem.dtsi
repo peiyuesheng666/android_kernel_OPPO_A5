@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* PBAM00: measured 4.19 MPSS 0x86c00000/0x6a00000 and upstream
+ * MBA 0x92000000/1MiB reservations already exist in msm8953.dtsi.
+ * Keep self-authentication and upstream clock/SMP2P/power-domain bindings.
+ * MSS remoteproc intentionally keeps auto_boot=false; start only after
+ * /firmware/image is mounted and the ueventd firmware handler is ready.
+ */
+&mpss {
+    pll-supply = <&pm8953_l7>;
+    firmware-name = "mba.mbn", "modem.mdt";
+    status = "okay";
+};

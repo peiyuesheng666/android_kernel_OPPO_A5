@@ -38,3 +38,9 @@ CONFIG_CPUFREQ_DT_PLATDEV=y
 # A5 physical QGauge + calibrated ADC5; no simulated battery provider.
 CONFIG_OPPO_A5_ADC5=y
 CONFIG_BATTERY_OPPO_A5_PMI632=y
+
+# First modem connectivity probe; no automatic early firmware request.
+CONFIG_QCOM_Q6V5_MSS=y
+CONFIG_QRTR=y
+CONFIG_QRTR_SMD=y
+CONFIG_QCOM_SYSMON=y
