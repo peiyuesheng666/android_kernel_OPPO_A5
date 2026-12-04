@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Expose the complete disabled A5 vendor DT graph to LK's stock overlays.
 
-This changes no active ACK device. Numeric phandles and all original vendor
-properties survive unchanged. The real vendor /soc stays at its firmware path
+This changes no active ACK device. Numeric phandles and vendor properties
+survive unchanged except the disabled KGSL discovery alias described below. The real vendor /soc stays at its firmware path
 but is disabled for Linux, whose hardware uses upstream /soc@0 bindings.
 """
 import argparse
@@ -85,6 +85,17 @@ def prepare(source, output):
         for child in node['children'].values():
             disable_firmware(child)
     disable_firmware(vendor_soc)
+    # MSM add_gpu_components() takes only the FIRST matching GPU node and
+    # checks availability afterwards. The disabled firmware /soc must precede
+    # /soc@0 for LK path lookup, so its KGSL alias otherwise hides ACK Adreno.
+    # Keep LK paths, symbols, phandles and hardware data; only hide this inert
+    # placeholder from Linux's global GPU compatible search when GPU is active.
+    ack_gpu = root['children']['soc@0']['children']['gpu@1c00000']
+    if ack_gpu['props'].get('status', b'okay\0') in (b'okay\0', b'ok\0'):
+        legacy_gpu = vendor_soc['children']['qcom,kgsl-3d0@1c00000']
+        assert legacy_gpu['props']['status'] == b'disabled\0'
+        assert legacy_gpu['props']['compatible'] == b'qcom,kgsl-3d0\0qcom,kgsl-3d\0'
+        legacy_gpu['props']['compatible'] = b'oppo,pbam00-lk-kgsl-placeholder\0'
     # libfdt permits a unit address to be omitted in a path. Put exact /soc
     # first so firmware /soc lookups cannot resolve to ACK /soc@0 instead.
     root['children'] = {'soc': vendor_soc, **root['children']}
