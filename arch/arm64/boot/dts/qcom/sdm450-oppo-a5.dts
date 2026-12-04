@@ -5,6 +5,7 @@
 #include "sdm450.dtsi"
 #include "pm8953.dtsi"
 #include "pmi632.dtsi"
+#include "oppo-a5-battery-profiles.dtsi"
 
 / {
 	model = "OPPO A5 (PBAM00)";
@@ -306,3 +307,37 @@
 };
 
 #include "sdm450-oppo-a5-cpufreq.dtsi"
+
+/* The A5 uses PMI632 QGauge and a board-specific 30k battery thermistor. */
+&pmi632_adc {
+	/* Preserve the accepted LK graph numeric handle when adding consumers. */
+	phandle = <0x25b>;
+	compatible = "oppo,pbam00-adc5";
+	channel@2a {
+		reg = <ADC5_BAT_THERM_30K_PU>;
+		qcom,pre-scaling = <1 1>;
+		qcom,hw-settle-time = <200>;
+		qcom,ratiometric;
+		label = "a5_batt_therm_uv";
+	};
+};
+
+&spmi_bus {
+	pmic@2 {
+		a5_qg: fuel-gauge@4800 {
+			phandle = <0x60009>;
+			compatible = "oppo,pbam00-pmi632-qg";
+			reg = <0x4800>;
+			interrupts = <0x2 0x48 0 IRQ_TYPE_EDGE_BOTH>,
+				     <0x2 0x48 3 IRQ_TYPE_EDGE_RISING>,
+				     <0x2 0x48 4 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "batt-missing", "fifo-done", "good-ocv";
+			io-channels = <&pmi632_adc ADC5_BAT_THERM_30K_PU>,
+				      <&pmi632_adc ADC5_BAT_ID_100K_PU>,
+				      <&pmi632_adc ADC5_USB_IN_V_16>;
+			io-channel-names = "batt-therm", "batt-id", "usb-in-voltage";
+			oppo,battery-profiles = <&a5_battery_atl &a5_battery_sdi
+						 &a5_battery_lg &a5_battery_atl_nonstd>;
+		};
+	};
+};

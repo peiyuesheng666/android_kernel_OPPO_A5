@@ -2099,3 +2099,11 @@ config XILINX_AMS
 	  xilinx-ams.
 
 endmenu
+
+config OPPO_A5_ADC5
+	tristate "OPPO PBAM00 dedicated battery ADC5"
+	depends on OF && SPMI && MFD_SPMI_PMIC
+	select QCOM_VADC_COMMON
+	help
+	  Separate A5 instance of ADC5 with raw battery-therm voltage on 0x2a.
+	  Bound only to oppo,pbam00-adc5; leaves upstream ADC5 unmodified.

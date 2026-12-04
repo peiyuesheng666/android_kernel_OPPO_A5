@@ -34,3 +34,7 @@ CONFIG_CPUFREQ_DT=y
 CONFIG_CPUFREQ_DT_PLATDEV=y
 # CONFIG_ARM_TEGRA20_CPUFREQ is not set
 # CONFIG_ARM_TEGRA124_CPUFREQ is not set
+
+# A5 physical QGauge + calibrated ADC5; no simulated battery provider.
+CONFIG_OPPO_A5_ADC5=y
+CONFIG_BATTERY_OPPO_A5_PMI632=y

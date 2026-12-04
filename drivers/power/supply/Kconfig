@@ -1203,3 +1203,11 @@ config MACSMC_POWER
 	  Say Y or M here if you have an Apple Silicon based Mac.
 
 endif # POWER_SUPPLY
+
+config BATTERY_OPPO_A5_PMI632
+	tristate "OPPO PBAM00 PMI632 QGauge battery"
+	depends on POWER_SUPPLY && OF && MFD_SPMI_PMIC && IIO
+	help
+	  A5-only physical battery and USB telemetry, calibrated thermal input,
+	  measured-ID OEM OCV curves and QGauge FIFO coulomb integration.
+	  Charger programming remains at firmware handoff until separately tested.

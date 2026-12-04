@@ -1,0 +1,38 @@
+[
+  {
+    "source": "oppo_battery_4230mah_100k_pmi632_atl.dtsi",
+    "sha256": "c6bd7ead2d2711324a1fd790cadc6cba0ff8b83c8f263b0837b98cd3be2e7cfc",
+    "profile": "atl",
+    "id_ohm": 100000,
+    "charge_full_design_uah": 4235000,
+    "columns": 5,
+    "rows": 56
+  },
+  {
+    "source": "oppo_battery_4230mah_pmi632_sdi.dtsi",
+    "sha256": "ac833f9d40884892abf9f41b378dfbf86dcc2ff47490d22a763a0a1d2084e841",
+    "profile": "sdi",
+    "id_ohm": 27000,
+    "charge_full_design_uah": 4215000,
+    "columns": 5,
+    "rows": 56
+  },
+  {
+    "source": "oppo_battery_4230mah_pmi632_lg.dtsi",
+    "sha256": "858674fd0386c276fc214a96d4ae4a2b560b34cd6d7488643ba9c4999b622781",
+    "profile": "lg",
+    "id_ohm": 65000,
+    "charge_full_design_uah": 4235000,
+    "columns": 5,
+    "rows": 56
+  },
+  {
+    "source": "oppo_battery_4230mah_150k_pmi632_atl_nonstd.dtsi",
+    "sha256": "d02deb5091a6a107addc73d96d7166dc4067afc0e8d1a4d4d2db6c9c5b9138fd",
+    "profile": "atl-nonstd",
+    "id_ohm": 150000,
+    "charge_full_design_uah": 4235000,
+    "columns": 5,
+    "rows": 56
+  }
+]
