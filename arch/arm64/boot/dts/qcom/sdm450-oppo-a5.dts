@@ -350,3 +350,15 @@
 		};
 	};
 };
+
+/* The running A5 4.19 tree identifies S5/S6 as APC, on PM8953 USID1.
+ * Observe its setpoint/type before implementing real SPM/CPR regulation.
+ */
+&spmi_bus {
+    pmic@1 {
+        apc-pmic-snapshot@2000 {
+            compatible = "oppo,pbam00-apc-pmic-snapshot";
+            reg = <0x2000>;
+        };
+    };
+};
