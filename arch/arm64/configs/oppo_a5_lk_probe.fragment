@@ -14,6 +14,8 @@ CONFIG_OPPO_A5_CPU_CLOCK_SNAPSHOT=y
 CONFIG_OPPO_A5_CPU_BOOT_CLOCK=y
 
 # WCNSS first hardware probe: built-in until the vendor module bundle is wired.
+# RFKILL must also be built-in or Kconfig caps WLAN/Bluetooth at modules.
+CONFIG_RFKILL=y
 CONFIG_QCOM_WCNSS_PIL=y
 CONFIG_QCOM_WCNSS_CTRL=y
 CONFIG_CFG80211=y
