@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* PBAM00: measured IRIS register 0x04000004 identifies WCN3660B.
+ * Retain the verified 0x8ec00000/7MiB reservation in the board DTS.
+ */
+&rpm_requests {
+    regulators {
+        vdd_l9_l10_l17_l18_l22-supply = <&vph_pwr>;
+        pm8953_l9: l9 {
+            /* Keep existing DT phandle allocation stable for the A5 LK. */
+            phandle = <0x50001>;
+            regulator-min-microvolt = <3000000>;
+            regulator-max-microvolt = <3300000>;
+        };
+        pm8953_l19: l19 {
+            phandle = <0x50002>;
+            regulator-min-microvolt = <1200000>;
+            regulator-max-microvolt = <1350000>;
+        };
+    };
+};
+
+&wcnss {
+    vddpx-supply = <&pm8953_l5>;
+    firmware-name = "wcnss.mdt";
+    status = "okay";
+};
+
+&wcnss_iris {
+    compatible = "qcom,wcn3660b";
+    vddxo-supply = <&pm8953_l7>;
+    vddrfa-supply = <&pm8953_l19>;
+    vddpa-supply = <&pm8953_l9>;
+    vdddig-supply = <&pm8953_l5>;
+};

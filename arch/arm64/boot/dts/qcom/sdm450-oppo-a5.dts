@@ -265,3 +265,5 @@
         clock-names = "aux";
     };
 };
+
+#include "sdm450-oppo-a5-wcnss.dtsi"
