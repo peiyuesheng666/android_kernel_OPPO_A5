@@ -8,3 +8,4 @@ obj-$(CONFIG_OPPO_A5_LK_IDENTITY) += a5_lk_identity.o
 obj-$(CONFIG_OPPO_A5_BOOTLOG) += a5_cache_trace.o
 obj-$(CONFIG_OPPO_A5_QSEE_COMPAT) += a5_qsee.o a5_ion.o
 obj-$(CONFIG_OPPO_A5_SELINUX_TRACE) += a5_selinux_trace.o
+obj-$(CONFIG_OPPO_A5_CPU_CLOCK_SNAPSHOT) += a5_cpu_clock_snapshot.o

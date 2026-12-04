@@ -45,3 +45,10 @@ config OPPO_A5_SELINUX_TRACE
     help
       Observe PID 1 exec stages, commit and terminal paths while the
       PBAM00 bootguard is armed. Diagnostic only; does not change policy.
+
+config OPPO_A5_CPU_CLOCK_SNAPSHOT
+    bool "OPPO A5 read-only CPU clock snapshot"
+    depends on OPPO_A5_LK_IDENTITY
+    help
+      Read the PBAM00 bootloader PLL and cluster mux registers. No clock
+      writes, voltage changes or CPU hotplug actions are performed.
