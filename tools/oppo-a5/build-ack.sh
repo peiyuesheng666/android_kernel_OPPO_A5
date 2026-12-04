@@ -11,7 +11,13 @@ a5_make=(make -C "$a5_source" O="$a5_output" ARCH=arm64 LOCALVERSION= \
 a5_fragments=("$a5_source/arch/arm64/configs/oppo_a5_ack.fragment")
 case "${A5_ACK_PROFILE:-default}" in
     default) ;;
-    lk-probe) a5_fragments+=("$a5_source/arch/arm64/configs/oppo_a5_lk_probe.fragment") ;;
+    lk-probe)
+        : "${A5_VENDOR_DIR:?Set A5_VENDOR_DIR to the PBAM00 vendor source checkout}"
+        python3 "$a5_source/tools/oppo-a5/stage-gpu-firmware.py" \
+            --vendor "$A5_VENDOR_DIR" --out "$a5_output"
+        a5_fragments+=("$a5_source/arch/arm64/configs/oppo_a5_lk_probe.fragment"
+                       "$a5_output/a5-gpu-firmware.fragment")
+        ;;
     *) echo "Unknown A5_ACK_PROFILE: $A5_ACK_PROFILE" >&2; exit 2 ;;
 esac
 a5_config_inputs=$(sha256sum "$a5_source/arch/arm64/configs/gki_defconfig" "${a5_fragments[@]}")

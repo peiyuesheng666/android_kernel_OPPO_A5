@@ -1,0 +1,41 @@
+{
+  "purpose": "PBAM00 early built-in Adreno506 boot diagnostics; signed firmware from A5 vendor repository",
+  "files": [
+    {
+      "source": "proprietary/firmware/a530_pm4.fw",
+      "name": "qcom/a530_pm4.fw",
+      "bytes": 19572,
+      "sha256": "6419f35956ec7307af83723fedfba752520bacd8389eda0d0120e185e4cb1d3f"
+    },
+    {
+      "source": "proprietary/firmware/a530_pfp.fw",
+      "name": "qcom/a530_pfp.fw",
+      "bytes": 16144,
+      "sha256": "7ab3cd917e1f875f6a8387f8bc5efcf11ce9c88542ef2fc3cbda7d4b7b163286"
+    },
+    {
+      "source": "proprietary/firmware/a506_zap.mdt",
+      "name": "a506_zap.mdt",
+      "bytes": 6684,
+      "sha256": "95b434a37181066d9d219eac06f0d9971dc61eb0d4be380101fa0c14fcb8c6cf"
+    },
+    {
+      "source": "proprietary/firmware/a506_zap.b00",
+      "name": "a506_zap.b00",
+      "bytes": 148,
+      "sha256": "f68aeb6f0a1ec49c4462d878447ba5fe337a4fa0f36c661dd829b982c1541ced"
+    },
+    {
+      "source": "proprietary/firmware/a506_zap.b01",
+      "name": "a506_zap.b01",
+      "bytes": 6536,
+      "sha256": "0de2ddcfac8ce1da06bdd8942d16c7c27ba2bba49e26acfe072f303c9bd9887f"
+    },
+    {
+      "source": "proprietary/firmware/a506_zap.b02",
+      "name": "a506_zap.b02",
+      "bytes": 5188,
+      "sha256": "fe8dead286927c662da0769589c739f914c130271429701606bd7662e91930fd"
+    }
+  ]
+}
