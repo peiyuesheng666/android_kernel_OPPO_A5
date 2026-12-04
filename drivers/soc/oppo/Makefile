@@ -11,3 +11,4 @@ obj-$(CONFIG_OPPO_A5_SELINUX_TRACE) += a5_selinux_trace.o
 obj-$(CONFIG_OPPO_A5_CPU_CLOCK_SNAPSHOT) += a5_cpu_clock_snapshot.o
 obj-$(CONFIG_OPPO_A5_CPU_BOOT_CLOCK) += a5_cpu_boot_clock.o
 obj-$(CONFIG_OPPO_A5_CPU_CLOCK_SNAPSHOT) += a5_apc_snapshot.o
+obj-$(CONFIG_OPPO_A5_CPU_CLOCK_SNAPSHOT) += a5_apc_pmic.o

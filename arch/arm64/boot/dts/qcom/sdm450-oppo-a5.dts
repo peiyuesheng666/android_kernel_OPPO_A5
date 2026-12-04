@@ -356,6 +356,7 @@
  */
 &spmi_bus {
     pmic@1 {
+        compatible = "oppo,pbam00-pm8953-apc", "qcom,pm8953", "qcom,spmi-pmic";
         apc-pmic-snapshot@2000 {
             compatible = "oppo,pbam00-apc-pmic-snapshot";
             reg = <0x2000>;
