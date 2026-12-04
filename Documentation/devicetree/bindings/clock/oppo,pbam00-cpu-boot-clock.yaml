@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/oppo,pbam00-cpu-boot-clock.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: OPPO PBAM00 existing auxiliary CPU clock handoff
+
+maintainers:
+  - peiyuesheng666 <peiyuesheng666@users.noreply.github.com>
+
+description: |
+  PBAM00 preserves the firmware's fixed GPLL0 source, votes it and brings the
+  second CPU cluster off XO. The optional clock provider exposes only GPLL0/1
+  and GPLL0/2, without changing the shared APC voltage, CPU PLL or CCI clock.
+  CPU clocks 0 and 1 correspond to clusters 0 and 1. These bounded auxiliary
+  states do not describe complete CPU PLL/CPR voltage scaling support.
+  The first region is shared with the existing APCS mailbox through syscon.
+
+properties:
+  compatible:
+    const: oppo,pbam00-cpu-boot-clock
+  reg:
+    items:
+      - description: Cluster 1 mux at APCS mailbox offset 0x50
+      - description: Cluster 0 mux
+  clocks:
+    maxItems: 1
+  clock-names:
+    const: aux
+  oppo,c1-syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Existing MSM8953 APCS mailbox syscon
+  oppo,aux-cpufreq:
+    type: boolean
+    description: Expose the two auxiliary divider states as cluster clocks
+  '#clock-cells':
+    const: 1
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - oppo,c1-syscon
+
+dependencies:
+  oppo,aux-cpufreq: ['#clock-cells']
+  '#clock-cells': [oppo,aux-cpufreq]
+
+additionalProperties: false

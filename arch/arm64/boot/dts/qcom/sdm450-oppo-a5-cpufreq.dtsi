@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* PBAM00 auxiliary clock states, with unchanged firmware voltage and CCI.
+ * The shared CPU PLL and CPR voltage loop are a separate integration step.
+ * Explicit phandles preserve LK's previously verified overlay numbering.
+ */
+&a5_cpu_boot_clock {
+	phandle = <0x60002>;
+	#clock-cells = <1>;
+	oppo,aux-cpufreq;
+};
+
+/ {
+	a5_cpu0_opp: opp-table-c0 {
+		phandle = <0x60003>;
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			clock-latency-ns = <1200000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			clock-latency-ns = <1200000>;
+		};
+	};
+
+	a5_cpu1_opp: opp-table-c1 {
+		phandle = <0x60004>;
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			clock-latency-ns = <1200000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			clock-latency-ns = <1200000>;
+		};
+	};
+};
+
+&cpu0 { clocks = <&a5_cpu_boot_clock 0>; operating-points-v2 = <&a5_cpu0_opp>; };
+&cpu1 { clocks = <&a5_cpu_boot_clock 0>; operating-points-v2 = <&a5_cpu0_opp>; };
+&cpu2 { clocks = <&a5_cpu_boot_clock 0>; operating-points-v2 = <&a5_cpu0_opp>; };
+&cpu3 { clocks = <&a5_cpu_boot_clock 0>; operating-points-v2 = <&a5_cpu0_opp>; };
+&cpu4 { clocks = <&a5_cpu_boot_clock 1>; operating-points-v2 = <&a5_cpu1_opp>; };
+&cpu5 { clocks = <&a5_cpu_boot_clock 1>; operating-points-v2 = <&a5_cpu1_opp>; };
+&cpu6 { clocks = <&a5_cpu_boot_clock 1>; operating-points-v2 = <&a5_cpu1_opp>; };
+&cpu7 { clocks = <&a5_cpu_boot_clock 1>; operating-points-v2 = <&a5_cpu1_opp>; };

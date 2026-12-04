@@ -59,4 +59,6 @@ config OPPO_A5_CPU_BOOT_CLOCK
     help
       On PBAM00, vote the already running 800 MHz GPLL0 and switch the
       second cluster from XO to GPLL0/2. Only the verified firmware mux
-      handoff is accepted. No PLL, voltage, CCI or cpufreq changes.
+      handoff is accepted. Optional per-cluster CCF clocks let cpufreq-dt
+      select GPLL0/1 or /2, with unchanged PLL, voltage and CCI. Full CPU
+      PLL/CPR and thermal support is still required for nominal high OPPs.

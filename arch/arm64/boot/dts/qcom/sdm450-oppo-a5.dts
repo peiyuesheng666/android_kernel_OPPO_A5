@@ -257,7 +257,7 @@
 
 /* A5-only boot clock handoff; the shared PLL and voltage are untouched. */
 &soc {
-    cpu-boot-clock@b011050 {
+    a5_cpu_boot_clock: cpu-boot-clock@b011050 {
         compatible = "oppo,pbam00-cpu-boot-clock";
         oppo,c1-syscon = <&apcs>;
         reg = <0x0b011050 0x0c>, <0x0b111050 0x0c>;
@@ -304,3 +304,5 @@
 		input-enable;
 	};
 };
+
+#include "sdm450-oppo-a5-cpufreq.dtsi"
