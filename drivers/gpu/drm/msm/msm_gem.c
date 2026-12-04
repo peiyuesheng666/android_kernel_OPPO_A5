@@ -5,6 +5,7 @@
  */
 
 #include <linux/dma-map-ops.h>
+#include <linux/of.h>
 #include <linux/vmalloc.h>
 #include <linux/spinlock.h>
 #include <linux/shmem_fs.h>
@@ -50,6 +51,21 @@ static int msm_gem_open(struct drm_gem_object *obj, struct drm_file *file)
 static void put_iova_spaces(struct drm_gem_object *obj, struct drm_gpuvm *vm,
 			    bool close, const char *reason);
 
+/*
+ * PBAM00 A506 has one GPU VM shared by all DRM files. A handle close or
+ * kernel unpin must not invalidate another file's cached softpin address.
+ * Keep that reservation until the GEM object's final free (or explicit
+ * SET_IOVA). Private GPU VMs and other boards retain their existing policy.
+ */
+static bool pbam00_shared_gpu_vm(struct drm_gem_object *obj,
+				 struct drm_gpuvm *vm)
+{
+	struct msm_drm_private *priv = obj->dev->dev_private;
+
+	return of_machine_is_compatible("oppo,pbam00") && priv->gpu &&
+		vm == priv->gpu->vm;
+}
+
 static void msm_gem_close(struct drm_gem_object *obj, struct drm_file *file)
 {
 	struct msm_context *ctx = file->driver_priv;
@@ -72,6 +88,9 @@ static void msm_gem_close(struct drm_gem_object *obj, struct drm_file *file)
 	 * is closed (see msm_gem_vm_close())
 	 */
 	if (msm_context_is_vmbind(ctx))
+		return;
+
+	if (pbam00_shared_gpu_vm(obj, ctx->vm))
 		return;
 
 	/*
@@ -668,7 +687,7 @@ void msm_gem_unpin_iova(struct drm_gem_object *obj, struct drm_gpuvm *vm)
 	if (vma) {
 		msm_gem_unpin_locked(obj);
 	}
-	if (!is_kms_vm(vm))
+	if (!is_kms_vm(vm) && !pbam00_shared_gpu_vm(obj, vm))
 		put_iova_spaces(obj, vm, true, "close");
 	drm_exec_fini(&exec);     /* drop locks */
 }
