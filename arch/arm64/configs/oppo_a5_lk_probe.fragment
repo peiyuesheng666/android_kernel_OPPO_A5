@@ -38,3 +38,8 @@ CONFIG_CPUFREQ_DT_PLATDEV=y
 # A5 physical QGauge + calibrated ADC5; no simulated battery provider.
 CONFIG_OPPO_A5_ADC5=y
 CONFIG_BATTERY_OPPO_A5_PMI632=y
+
+# PBAM00 TSENS v2: use existing upstream sensor/trip/cpufreq cooling graph.
+CONFIG_NVMEM_QCOM_QFPROM=y
+CONFIG_QCOM_TSENS=y
+CONFIG_CPU_THERMAL=y
