@@ -11,7 +11,6 @@ args = p.parse_args()
 driver = (root/'drivers/power/supply/oppo_a5_pmi632.c').read_text()
 tables = (root/'arch/arm64/boot/dts/qcom/oppo-a5-battery-profiles.dtsi').read_text()
 def function(name):
-    start = driver.index('static ', driver.index(name)-25)
     # Locate by function declaration rather than calls.
     start = re.search(r'static [^\n]+ '+name+r'\(', driver).start()
     a = driver.index('{', start); depth = 1; b = a+1
@@ -53,10 +52,12 @@ typedef uint64_t u64; typedef int64_t s64;
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 #define DIV_ROUND_CLOSEST(a,b) (((a)+(b)/2)/(b))
 #define div_u64(a,b) ((a)/(b))
-#define div_s64(a,b) ((a)/(b))
+static inline s64 div_s64(s64 a, int32_t b) { return a/b; }
+static inline s64 div64_s64(s64 a, s64 b) { return a/b; }
+#define clamp_t(t,v,l,h) ((t)(v)<(t)(l)?(t)(l):((t)(v)>(t)(h)?(t)(h):(t)(v)))
 #define UA_MS_PER_UAH 3600000LL
 struct a5_profile { int cols, rows; u32 *temp,*soc,*ocv,full_uah; };
-struct a5_qg { struct a5_profile profile; int temperature,sense_scale,learned_uah; };
+struct a5_qg { struct a5_profile profile; int temperature,sense_scale,learned_uah,capacity; s64 charge_uams; };
 """
 main = r"""
 int main(void) {
@@ -68,11 +69,17 @@ int main(void) {
   assert(a5_temperature(972000,&out)==0 && out==0);
   assert(a5_temperature(1631000,&out)==0 && out==-400);
   assert(a5_temperature(1800000,&out)==-ERANGE);
+  q.profile.full_uah=4235000;
+  q.charge_uams=14910588000000LL; a5_update_capacity(&q); assert(q.capacity==98);
+  q.charge_uams=0; a5_update_capacity(&q); assert(q.capacity==0);
+  q.charge_uams=a5_full_uams(&q); a5_update_capacity(&q); assert(q.capacity==100);
+  q.charge_uams=-1; a5_update_capacity(&q); assert(q.capacity==0 && q.charge_uams==0);
+  q.charge_uams=a5_full_uams(&q)+1; a5_update_capacity(&q); assert(q.capacity==100);
   assert((1000000LL * 3600000)/UA_MS_PER_UAH == 1000000);
 """ + '\n'.join(tests) + 'printf("A5 battery math: %d OEM knots, conversion and thermal boundaries passed\\n",checks); return 0;}\n'
 with tempfile.TemporaryDirectory(prefix='a5-battery-math-') as d:
     d=Path(d)
     (d/'test.c').write_text(header+'\n'+(root/'drivers/power/supply/oppo_a5_therm.h').read_text()+'\n'+
-        '\n'.join(function(n) for n in ['a5_voltage','a5_current','a5_temperature','a5_soc_at_temp','a5_soc_from_ocv'])+'\n'+main)
+        '\n'.join(function(n) for n in ['a5_voltage','a5_current','a5_temperature','a5_soc_at_temp','a5_soc_from_ocv','a5_full_uams','a5_update_capacity'])+'\n'+main)
     subprocess.run(['cc','-std=gnu11','-O2','-fsanitize=undefined','-o',str(d/'test'),str(d/'test.c')],check=True)
     subprocess.run([str(d/'test')],check=True)

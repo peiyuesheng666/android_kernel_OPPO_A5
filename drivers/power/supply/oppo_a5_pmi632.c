@@ -151,6 +151,15 @@ static s64 a5_full_uams(struct a5_qg *qg)
 		     qg->profile.full_uah) * UA_MS_PER_UAH;
 }
 
+static void a5_update_capacity(struct a5_qg *qg)
+{
+	s64 full = a5_full_uams(qg);
+
+	qg->charge_uams = clamp_t(s64, qg->charge_uams, 0, full);
+	/* uA*ms full scale exceeds 32 bits: div_s64 truncates its divisor. */
+	qg->capacity = div64_s64(qg->charge_uams * 100 + full / 2, full);
+}
+
 static void a5_seed(struct a5_qg *qg, u16 raw)
 {
 	int soc = a5_soc_from_ocv(qg, a5_voltage(raw));
@@ -273,11 +282,8 @@ static int a5_refresh_locked(struct a5_qg *qg)
 		}
 		a5_seed(qg, ocv);
 	}
-	if (qg->seeded) {
-		qg->charge_uams = clamp_t(s64, qg->charge_uams, 0, a5_full_uams(qg));
-		qg->capacity = div_s64(qg->charge_uams * 100 + a5_full_uams(qg) / 2,
-				      a5_full_uams(qg));
-	}
+	if (qg->seeded)
+		a5_update_capacity(qg);
 	return 0;
 }
 
