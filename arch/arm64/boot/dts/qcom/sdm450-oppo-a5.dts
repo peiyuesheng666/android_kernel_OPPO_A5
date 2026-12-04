@@ -248,7 +248,7 @@
 &soc {
     cpu-clock-snapshot@b116000 {
         compatible = "oppo,pbam00-cpu-clock-snapshot";
-        reg = <0x0b116000 0x14>,
+        reg = <0x0b116000 0x1c>,
               <0x0b111050 0x08>,
               <0x0b011050 0x08>,
               <0x0b1d1050 0x08>;

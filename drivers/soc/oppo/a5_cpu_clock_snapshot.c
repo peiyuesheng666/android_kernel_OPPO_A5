@@ -19,8 +19,8 @@ static ssize_t state_show(struct kobject *kobj, struct kobj_attribute *attr, cha
     int i;
 
     n += sysfs_emit_at(buf, n, "read_only pll_mode=%08x pll_l=%08x pll_alpha=%08x pll_user=%08x\n",
-            readl(a5_cpu_pll), readl(a5_cpu_pll + 4),
-            readl(a5_cpu_pll + 8), readl(a5_cpu_pll + 0x10));
+            readl(a5_cpu_pll), readl(a5_cpu_pll + 8),
+            readl(a5_cpu_pll + 0x10), readl(a5_cpu_pll + 0x18));
     for (i = 0; i < 3; ++i)
         n += sysfs_emit_at(buf, n, "%s_cmd=%08x %s_cfg=%08x\n",
                 a5_mux_names[i], readl(a5_cpu_mux[i]),
@@ -48,7 +48,7 @@ static int __init a5_cpu_clock_snapshot_init(void)
     }
     for (i = 0; i < 4; ++i) {
         if (of_address_to_resource(node, i, &resource) || resource.start != bases[i] ||
-                resource_size(&resource) != (i ? 8 : 0x14))
+                resource_size(&resource) != (i ? 8 : 0x1c))
             goto out;
         mapped[i] = ioremap(resource.start, resource_size(&resource));
         if (!mapped[i]) { ret = -ENOMEM; goto out; }
