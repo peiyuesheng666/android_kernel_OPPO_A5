@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* PBAM00 4.19 hardware: Adreno 506 chip0x05000600, MMIO0x1c00000,
+ * IRQ33 and A5-signed a506_zap. Use ACK MSM/IOMMU/GCC/OPP bindings.
+ * Upstream SDM450 already supplies the correct 600MHz maximum OPP.
+ */
+&gpu {
+    status = "okay";
+};
+
+&gpu_zap_shader {
+    firmware-name = "a506_zap.mdt";
+};

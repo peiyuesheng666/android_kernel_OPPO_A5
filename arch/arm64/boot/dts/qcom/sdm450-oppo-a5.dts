@@ -267,3 +267,5 @@
 };
 
 #include "sdm450-oppo-a5-wcnss.dtsi"
+
+#include "sdm450-oppo-a5-gpu.dtsi"
