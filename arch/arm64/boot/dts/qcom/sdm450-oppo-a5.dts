@@ -269,3 +269,38 @@
 #include "sdm450-oppo-a5-wcnss.dtsi"
 
 #include "sdm450-oppo-a5-gpu.dtsi"
+
+/* PBAM00 BOE incell touch: verified OEM I2C3/0x48, IRQ GPIO65.
+ * No separate reset/rails were supplied to the working OEM touch driver.
+ * Leave panel reset GPIO99 and its shared power handoff with the display.
+ */
+&i2c_3 {
+	status = "okay";
+	clock-frequency = <400000>;
+	/* Input FIFO is at most 256 bytes; use QUP PIO until BAM is enabled. */
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+
+	touchscreen@48 {
+		compatible = "oppo,pbam00-s6d7at0";
+		reg = <0x48>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <65 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a5_touch_irq_default>;
+		touchscreen-size-x = <720>;
+		touchscreen-size-y = <1520>;
+	};
+};
+
+&tlmm {
+	a5_touch_irq_default: touch-irq-default-state {
+		/* Keep signed LK overlay phandles stable when adding this pin. */
+		phandle = <0x60001>;
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		input-enable;
+	};
+};

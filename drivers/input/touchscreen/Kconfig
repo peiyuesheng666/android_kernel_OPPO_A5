@@ -1414,4 +1414,12 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  To compile this driver as a module, choose M here: the
 	  module will be called himax_hx83112b.
 
+config TOUCHSCREEN_OPPO_A5_S6D7AT0
+	tristate "OPPO A5 PBAM00 Samsung S6D7AT0 touchscreen"
+	depends on I2C && OF && ARCH_QCOM
+	help
+	  Input FIFO support for the measured PBAM00 BOE S6D7AT0 incell
+	  controller. Uses the existing panel power and firmware handoff.
+	  Other A5 panel variants are not probed by this driver.
+
 endif
