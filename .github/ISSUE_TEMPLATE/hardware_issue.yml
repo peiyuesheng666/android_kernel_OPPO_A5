@@ -1,0 +1,32 @@
+name: Hardware issue
+description: Report a hardware regression or missing function.
+body:
+- type: markdown
+  attributes:
+    value: Remove serial numbers, IMEI, MAC addresses, keys and other private data.
+      Do not attach proprietary files.
+- type: input
+  id: field0
+  attributes:
+    label: Device, branch and commit or build
+    placeholder: OPPO A5 (PBAM00) / k4.19 / commit
+  validations:
+    required: true
+- type: textarea
+  id: field1
+  attributes:
+    label: Component and hardware variant
+  validations:
+    required: true
+- type: textarea
+  id: field2
+  attributes:
+    label: What works, what fails, and last known good build
+  validations:
+    required: true
+- type: textarea
+  id: field3
+  attributes:
+    label: Sanitized evidence or related links
+  validations:
+    required: false
