@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Opt-in OPPO A5 PBAM00 (18031) Tianma NT36525 panel + Novatek NF NT36525 SPI
+ * touchscreen variant. Keeps default sdm450-oppo-a5.dtb (BOE LSI7AT0/S6D7AT0)
+ * unchanged.
+ *
+ * Verified against the running PBAM00 (18031) 4.9 DT/dmesg and A5 4.19
+ * dsi-panel-oppo18031tianma-nt36525-720p-video.dtsi:
+ *   - Panel: 720x1520@60, 24 bpp, 3 DSI lanes, raw 11-bit DCS 0x51 (max 0x07ff)
+ *   - Touch: BLSP1 QUP3 spi@78b7000 (16 MHz), IRQ GPIO65 falling, reset GPIO99
+ */
+
+#include "sdm450-oppo-a5.dts"
+
+&a5_incell_panel {
+	compatible = "oppo,a5-tianma-nt36525";
+	oppo,reset-sequence = <0 15 1 5 0 15>;
+	oppo,init-delay-us = <50000>;
+	oppo,max-brightness = <2047>;
+	oppo,dcs-max-brightness = <0x07ff>;
+	width-mm = <67>;
+	height-mm = <143>;
+
+	/* Verbatim 298-byte init stream from PBAM00 18031 Tianma NT36525 DT. */
+	oppo,dsi-on-command = [
+		29 01 00 00 00 00 02 ff 23
+		29 01 00 00 00 00 02 fb 01
+		29 01 00 00 00 00 02 00 60
+		29 01 00 00 00 00 02 05 24
+		29 01 00 00 00 00 02 07 00
+		29 01 00 00 00 00 02 45 ff
+		29 01 00 00 00 00 02 46 fb
+		29 01 00 00 00 00 02 47 f3
+		29 01 00 00 00 00 02 48 eb
+		29 01 00 00 00 00 02 49 e3
+		29 01 00 00 00 00 02 4a dd
+		29 01 00 00 00 00 02 4b d7
+		29 01 00 00 00 00 02 4c d1
+		29 01 00 00 00 00 02 4d cb
+		29 01 00 00 00 00 02 4e c5
+		29 01 00 00 00 00 02 4f bf
+		29 01 00 00 00 00 02 50 b9
+		29 01 00 00 00 00 02 51 b3
+		29 01 00 00 00 00 02 52 ad
+		29 01 00 00 00 00 02 53 a7
+		29 01 00 00 00 00 02 54 a1
+		29 01 00 00 00 00 02 ff 26
+		29 01 00 00 00 00 02 fb 01
+		29 01 00 00 00 00 02 19 1a
+		29 01 00 00 00 00 02 ff 10
+		29 01 00 00 00 00 02 fb 01
+		29 01 00 00 00 00 03 51 07 ff
+		29 01 00 00 00 00 02 53 24
+		29 01 00 00 00 00 02 55 00
+		29 01 00 00 00 00 02 b0 01
+		29 01 00 00 00 00 02 ba 02
+		29 01 00 00 05 00 02 29 00
+		29 01 00 00 66 00 02 11 00
+	];
+	oppo,dsi-off-command = [
+		05 01 00 00 05 00 02 28 00
+		05 01 00 00 44 00 02 10 00
+	];
+};
+
+&a5_boe_lsi7at0_timing {
+	/* (720+200+20+40) * (1520+6+2+4) * 60 = 980 * 1532 * 60 = 90081600 Hz */
+	clock-frequency = <90081600>;
+	hactive = <720>;
+	hfront-porch = <200>;
+	hback-porch = <40>;
+	hsync-len = <20>;
+	vactive = <1520>;
+	vfront-porch = <6>;
+	vback-porch = <4>;
+	vsync-len = <2>;
+	hsync-active = <0>;
+	vsync-active = <0>;
+};
+
+/* BLSP1 QUP3 (0x78b7000) is muxed between I2C3 (S6D7AT0) and SPI3 (NT36525). */
+&i2c_3 {
+	status = "disabled";
+	/delete-node/ touchscreen@48;
+};
+
+&spi_3 {
+	status = "okay";
+	/* Use QUP PIO until BLSP BAM DMA is enabled and validated. */
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+
+	touchscreen@0 {
+		compatible = "oppo,pbam00-nt36525";
+		reg = <0>;
+		spi-max-frequency = <16000000>;
+		panel = <&a5_incell_panel>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <65 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 99 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a5_touch_irq_default &a5_touch_reset_default>;
+		firmware-name = "tp/18031/FW_NF_NT36525_TIANMA.bin";
+		touchscreen-size-x = <720>;
+		touchscreen-size-y = <1520>;
+	};
+};
+
+&tlmm {
+	a5_touch_reset_default: touch-reset-default-state {
+		pins = "gpio99";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+};

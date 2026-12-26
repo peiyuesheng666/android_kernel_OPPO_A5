@@ -1423,4 +1423,13 @@ config TOUCHSCREEN_OPPO_A5_S6D7AT0
 	  controller. Uses the existing panel power and firmware handoff.
 	  Other A5 panel variants are not probed by this driver.
 
+config TOUCHSCREEN_OPPO_A5_NT36525
+	tristate "OPPO A5 PBAM00 Novatek NF NT36525 SPI touchscreen"
+	depends on SPI && OF && ARCH_QCOM
+	depends on GPIOLIB && DRM_PANEL
+	help
+	  No-flash SPI touchscreen driver for the OPPO A5 PBAM00 (18031)
+	  Tianma NT36525 incell panel variant. Downloads SRAM firmware as a
+	  DRM panel follower after the panel completes its shared reset.
+
 endif
