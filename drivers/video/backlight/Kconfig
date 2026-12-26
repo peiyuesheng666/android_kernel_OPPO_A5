@@ -529,6 +529,13 @@ config BACKLIGHT_LED
 	  If you have a LCD backlight adjustable by LED class driver, say Y
 	  to enable this driver.
 
+config BACKLIGHT_OPPO_A5_KTD3136
+	tristate "OPPO A5 PBAM00 KTD3136 PWM backlight follower"
+	depends on I2C && OF && DRM_PANEL
+	help
+	  Say Y to enable the external Kinetic KTD3136 PWM backlight boost
+	  driver used on OPPO A5 PBAM00 (18031) Tianma NT36525 units.
+
 endif # BACKLIGHT_CLASS_DEVICE
 
 endmenu

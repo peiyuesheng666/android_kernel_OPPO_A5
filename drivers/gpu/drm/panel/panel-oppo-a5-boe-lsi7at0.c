@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
 #include <linux/regulator/consumer.h>
 
 #include <drm/drm_mipi_dsi.h>
@@ -23,9 +24,18 @@
 #define A5_DTYPE_DCS_LWRITE 0x39
 #define A5_DTYPE_GEN_LWRITE 0x29
 
+struct a5_panel_desc {
+	u32 max_brightness;
+	u32 dcs_max_brightness;
+	unsigned int min_brightness;
+	unsigned int dcs_scale_max;
+	unsigned int dcs_shift;
+};
+
 struct a5_panel {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
+	const struct a5_panel_desc *desc;
 	struct mutex backlight_lock;
 	bool backlight_active;
 	struct regulator_bulk_data supplies[2];
@@ -34,6 +44,22 @@ struct a5_panel {
 	unsigned int reset_seq_len;
 	unsigned int init_delay_us;
 	struct drm_display_mode mode;
+};
+
+static const struct a5_panel_desc a5_boe_lsi7at0_desc = {
+	.max_brightness = 2047,
+	.dcs_max_brightness = 0xfff0,
+	.min_brightness = 20,
+	.dcs_scale_max = 4095,
+	.dcs_shift = 4,
+};
+
+static const struct a5_panel_desc a5_tianma_nt36525_desc = {
+	.max_brightness = 2047,
+	.dcs_max_brightness = 0x07ff,
+	.min_brightness = 2,
+	.dcs_scale_max = 2047,
+	.dcs_shift = 0,
 };
 
 static inline struct a5_panel *to_a5_panel(struct drm_panel *panel)
@@ -61,19 +87,22 @@ static ssize_t a5_panel_generic_long_write(struct mipi_dsi_device *dsi,
 	return host->ops->transfer(host, &msg);
 }
 
-/* Same 0..2047 scale and BOE wire order as the verified A5 4.19 driver. */
-static u16 a5_panel_brightness_code(unsigned int brightness)
+/* Scale 0..max_brightness using each panel's verified 4.9/4.19 DCS wire format. */
+static u16 a5_panel_brightness_code(const struct a5_panel_desc *desc,
+				    unsigned int brightness)
 {
-	brightness = min(brightness, 2047U);
-	if (brightness && brightness < 20)
-		brightness = 20;
-	return DIV_ROUND_CLOSEST(brightness * 4095, 2047) << 4;
+	brightness = min(brightness, desc->max_brightness);
+	if (brightness && brightness < desc->min_brightness)
+		brightness = desc->min_brightness;
+	return DIV_ROUND_CLOSEST(brightness * desc->dcs_scale_max,
+				 desc->max_brightness) << desc->dcs_shift;
 }
 
 static int a5_panel_update_backlight(struct backlight_device *backlight)
 {
 	struct a5_panel *ctx = bl_get_data(backlight);
-	u16 code = a5_panel_brightness_code(backlight_get_brightness(backlight));
+	u16 code = a5_panel_brightness_code(ctx->desc,
+					    backlight_get_brightness(backlight));
 	u8 command[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS, code >> 8, code & 0xff };
 	ssize_t ret = 0;
 
@@ -269,6 +298,12 @@ static int a5_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
+	ctx->desc = of_device_get_match_data(dev);
+	if (!ctx->desc)
+		return -ENODEV;
+	bl_props.max_brightness = ctx->desc->max_brightness;
+	bl_props.brightness = ctx->desc->max_brightness;
+
 	mutex_init(&ctx->backlight_lock);
 	ctx->supplies[0].supply = "lab";
 	ctx->supplies[1].supply = "ibb";
@@ -324,7 +359,7 @@ static int a5_panel_probe(struct mipi_dsi_device *dsi)
 	/* Match 4.19 qcom,mdss-dsi-h-sync-pulse = <1> (HSA/HE pulses). */
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
 			  MIPI_DSI_MODE_VIDEO_HSE | MIPI_DSI_MODE_LPM;
-	/* PBAM00 BOE uses panel DCS brightness, not guessed LM3697 channels. */
+	/* PBAM00 panels use DCS brightness, not guessed LM3697 channels. */
 	if (of_find_property(dev->of_node, "backlight", NULL)) {
 		ret = drm_panel_of_backlight(&ctx->panel);
 		if (ret)
@@ -334,8 +369,9 @@ static int a5_panel_probe(struct mipi_dsi_device *dsi)
 					 &max_brightness);
 		ret |= of_property_read_u32(dev->of_node, "oppo,dcs-max-brightness",
 					  &dcs_max_brightness);
-		if (ret || max_brightness != 2047 || dcs_max_brightness != 0xfff0)
-			return dev_err_probe(dev, -EINVAL, "unsupported BOE brightness scale\n");
+		if (ret || max_brightness != ctx->desc->max_brightness ||
+		    dcs_max_brightness != ctx->desc->dcs_max_brightness)
+			return dev_err_probe(dev, -EINVAL, "unsupported A5 brightness scale\n");
 		ctx->panel.backlight = devm_backlight_device_register(dev,
 				"panel0-backlight", dev, ctx, &a5_panel_backlight_ops, &bl_props);
 		if (IS_ERR(ctx->panel.backlight))
@@ -363,7 +399,8 @@ static void a5_panel_remove(struct mipi_dsi_device *dsi)
 }
 
 static const struct of_device_id a5_panel_of_match[] = {
-	{ .compatible = "oppo,a5-boe-lsi7at0" },
+	{ .compatible = "oppo,a5-boe-lsi7at0", .data = &a5_boe_lsi7at0_desc },
+	{ .compatible = "oppo,a5-tianma-nt36525", .data = &a5_tianma_nt36525_desc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, a5_panel_of_match);

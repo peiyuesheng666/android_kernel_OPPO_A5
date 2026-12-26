@@ -20,6 +20,15 @@ case "${A5_ACK_PROFILE:-default}" in
         ;;
     *) echo "Unknown A5_ACK_PROFILE: $A5_ACK_PROFILE" >&2; exit 2 ;;
 esac
+a5_dtb_name="sdm450-oppo-a5"
+case "${A5_ACK_PANEL:-boe-lsi7at0}" in
+    boe-lsi7at0) ;;
+    tianma-nt36525)
+        a5_fragments+=("$a5_source/arch/arm64/configs/oppo_a5_tianma_nt36525.fragment")
+        a5_dtb_name="sdm450-oppo-a5-tianma-nt36525"
+        ;;
+    *) echo "Unknown A5_ACK_PANEL: $A5_ACK_PANEL" >&2; exit 2 ;;
+esac
 a5_config_inputs=$(sha256sum "$a5_source/arch/arm64/configs/gki_defconfig" "${a5_fragments[@]}")
 if [[ ! -f "$a5_output/.config" || ! -f "$a5_output/.a5-config-inputs" ]] || \
     [[ "$(cat "$a5_output/.a5-config-inputs")" != "$a5_config_inputs" ]]; then
@@ -30,11 +39,11 @@ if [[ ! -f "$a5_output/.config" || ! -f "$a5_output/.a5-config-inputs" ]] || \
     printf '%s\n' "$a5_config_inputs" > "$a5_output/.a5-config-inputs"
 fi
 if [[ $# -eq 0 ]]; then
-    set -- Image.gz qcom/sdm450-oppo-a5.dtb
+    set -- Image.gz "qcom/${a5_dtb_name}.dtb"
 fi
 "${a5_make[@]}" "$@"
-if [[ -f "$a5_output/arch/arm64/boot/dts/qcom/sdm450-oppo-a5.dtb" ]]; then
+if [[ -f "$a5_output/arch/arm64/boot/dts/qcom/${a5_dtb_name}.dtb" ]]; then
     python3 "$a5_source/tools/oppo-a5/prepare-lk-dtb.py" \
-        "$a5_output/arch/arm64/boot/dts/qcom/sdm450-oppo-a5.dtb" \
-        "$a5_output/arch/arm64/boot/dts/qcom/sdm450-oppo-a5-lk.dtb"
+        "$a5_output/arch/arm64/boot/dts/qcom/${a5_dtb_name}.dtb" \
+        "$a5_output/arch/arm64/boot/dts/qcom/${a5_dtb_name}-lk.dtb"
 fi

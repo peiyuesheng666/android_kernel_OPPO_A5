@@ -13,10 +13,14 @@ static struct property a5_compatible_prop = {
 
 static int __init a5_restore_lk_identity(void)
 {
+	static const char * const panels[] = {
+		"oppo,a5-boe-lsi7at0",
+		"oppo,a5-tianma-nt36525",
+	};
 	struct device_node *panel;
 	u32 board[3], msm[2];
-	bool active;
-	int ret;
+	bool active = false;
+	int i, ret;
 
 	if (of_property_count_strings(of_root, "compatible") != 1 ||
 	    !of_machine_is_compatible("qcom,qrd"))
@@ -25,9 +29,11 @@ static int __init a5_restore_lk_identity(void)
 	    of_property_read_u32_array(of_root, "qcom,board-id", board, 3) ||
 	    msm[0] != 338 || board[0] != 11 || board[1] != 1 || board[2] != 18031)
 		return 0;
-	panel = of_find_compatible_node(NULL, NULL, "oppo,a5-boe-lsi7at0");
-	active = panel && of_device_is_available(panel);
-	of_node_put(panel);
+	for (i = 0; i < ARRAY_SIZE(panels) && !active; i++) {
+		panel = of_find_compatible_node(NULL, NULL, panels[i]);
+		active = panel && of_device_is_available(panel);
+		of_node_put(panel);
+	}
 	if (!active)
 		return 0;
 
