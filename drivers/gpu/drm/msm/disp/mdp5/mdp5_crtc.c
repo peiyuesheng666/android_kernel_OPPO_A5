@@ -9,6 +9,7 @@
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_blend.h>
+#include <drm/drm_color_mgmt.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_flip_work.h>
@@ -22,6 +23,23 @@
 
 #define CURSOR_WIDTH	64
 #define CURSOR_HEIGHT	64
+
+/* DSPP PCC v1.7 register offsets relative to dspp.base[idx] (verified on msm8x53/sdm450) */
+#define MDP5_DSPP_PCC_V1_7_OFF		0x1700
+#define MDP5_PCC_OP_MODE		0x00
+#define MDP5_PCC_OP_MODE_EN		BIT(0)
+#define MDP5_PCC_C_R_OFF		0x04
+#define MDP5_PCC_C_G_OFF		0x08
+#define MDP5_PCC_C_B_OFF		0x0c
+#define MDP5_PCC_RED_R_OFF		0x10
+#define MDP5_PCC_GREEN_R_OFF		0x14
+#define MDP5_PCC_BLUE_R_OFF		0x18
+#define MDP5_PCC_RED_G_OFF		0x1c
+#define MDP5_PCC_GREEN_G_OFF		0x20
+#define MDP5_PCC_BLUE_G_OFF		0x24
+#define MDP5_PCC_RED_B_OFF		0x28
+#define MDP5_PCC_GREEN_B_OFF		0x2c
+#define MDP5_PCC_BLUE_B_OFF		0x30
 
 struct mdp5_crtc {
 	struct drm_crtc base;
@@ -107,12 +125,12 @@ static u32 crtc_flush(struct drm_crtc *crtc, u32 flush_mask)
  * so that we can safely queue unref to current fb (ie. next
  * vblank we know hw is done w/ previous scanout_fb).
  */
-static u32 crtc_flush_all(struct drm_crtc *crtc)
+static u32 crtc_flush_all(struct drm_crtc *crtc, u32 extra_flush)
 {
 	struct mdp5_crtc_state *mdp5_cstate = to_mdp5_crtc_state(crtc->state);
 	struct mdp5_hw_mixer *mixer, *r_mixer;
 	struct drm_plane *plane;
-	uint32_t flush_mask = 0;
+	uint32_t flush_mask = extra_flush;
 
 	/* this should not happen: */
 	if (WARN_ON(!mdp5_cstate->ctl))
@@ -132,6 +150,98 @@ static u32 crtc_flush_all(struct drm_crtc *crtc)
 		flush_mask |= mdp_ctl_flush_mask_lm(r_mixer->lm);
 
 	return crtc_flush(crtc, flush_mask);
+}
+
+static bool mdp5_crtc_has_pcc_v1_7(struct mdp5_kms *mdp5_kms)
+{
+	const struct mdp5_cfg_hw *hw_cfg;
+
+	if (!mdp5_kms || !mdp5_kms->cfg)
+		return false;
+
+	/* Scope to verified msm8x53/sdm450 (MDP5 minor rev 16) DSPP PCC v1.7 layout */
+	if (mdp5_cfg_get_hw_rev(mdp5_kms->cfg) != 16)
+		return false;
+
+	hw_cfg = mdp5_cfg_get_hw_config(mdp5_kms->cfg);
+	return hw_cfg && hw_cfg->dspp.count > 0 && hw_cfg->dspp.base[0];
+}
+
+/*
+ * Convert DRM S31.32 sign-magnitude CTM coefficient to PCC v1.7 S2.15
+ * 18-bit two's complement (15 fractional bits, 2 integer bits, 1 sign bit).
+ */
+static u32 mdp5_pcc_s3_15(u64 val)
+{
+	bool neg = !!(val & BIT_ULL(63));
+	u64 mag = (val & ~BIT_ULL(63)) >> 17;
+
+	if (neg) {
+		if (mag > 0x20000ULL)
+			mag = 0x20000ULL;
+		return (u32)((0ULL - mag) & GENMASK(17, 0));
+	}
+
+	if (mag > 0x1ffffULL)
+		mag = 0x1ffffULL;
+	return (u32)mag;
+}
+
+static u32 mdp5_crtc_setup_pcc(struct drm_crtc *crtc)
+{
+	struct mdp5_crtc_state *mdp5_cstate = to_mdp5_crtc_state(crtc->state);
+	struct mdp5_kms *mdp5_kms = get_kms(crtc);
+	const struct mdp5_cfg_hw *hw_cfg;
+	struct mdp5_hw_mixer *mixer;
+	struct drm_color_ctm *ctm;
+	u32 base;
+
+	if (!crtc->state->active || !mdp5_crtc_has_pcc_v1_7(mdp5_kms))
+		return 0;
+
+	if (!crtc->state->color_mgmt_changed &&
+	    !drm_atomic_crtc_needs_modeset(crtc->state))
+		return 0;
+
+	hw_cfg = mdp5_cfg_get_hw_config(mdp5_kms->cfg);
+	mixer = mdp5_cstate->pipeline.mixer;
+	if (!mixer || mixer->dspp < 0 || mixer->dspp >= hw_cfg->dspp.count)
+		return 0;
+
+	base = hw_cfg->dspp.base[mixer->dspp];
+	if (!base)
+		return 0;
+	base += MDP5_DSPP_PCC_V1_7_OFF;
+
+	if (!crtc->state->ctm) {
+		mdp5_write(mdp5_kms, base + MDP5_PCC_OP_MODE, 0);
+		return mdp_ctl_flush_mask_dspp(mixer->dspp);
+	}
+
+	ctm = (struct drm_color_ctm *)crtc->state->ctm->data;
+	mdp5_write(mdp5_kms, base + MDP5_PCC_C_R_OFF, 0);
+	mdp5_write(mdp5_kms, base + MDP5_PCC_C_G_OFF, 0);
+	mdp5_write(mdp5_kms, base + MDP5_PCC_C_B_OFF, 0);
+
+	/*
+	 * PCC v1.7 groups registers by input channel (R: 0x10..0x18,
+	 * G: 0x1c..0x24, B: 0x28..0x30) and orders outputs as R, G, B.
+	 * Verified on PBAM00: writing -0.8 to 0x14 attenuates G (magenta).
+	 */
+	mdp5_write(mdp5_kms, base + MDP5_PCC_RED_R_OFF, mdp5_pcc_s3_15(ctm->matrix[0]));
+	mdp5_write(mdp5_kms, base + MDP5_PCC_GREEN_R_OFF, mdp5_pcc_s3_15(ctm->matrix[3]));
+	mdp5_write(mdp5_kms, base + MDP5_PCC_BLUE_R_OFF, mdp5_pcc_s3_15(ctm->matrix[6]));
+
+	mdp5_write(mdp5_kms, base + MDP5_PCC_RED_G_OFF, mdp5_pcc_s3_15(ctm->matrix[1]));
+	mdp5_write(mdp5_kms, base + MDP5_PCC_GREEN_G_OFF, mdp5_pcc_s3_15(ctm->matrix[4]));
+	mdp5_write(mdp5_kms, base + MDP5_PCC_BLUE_G_OFF, mdp5_pcc_s3_15(ctm->matrix[7]));
+
+	mdp5_write(mdp5_kms, base + MDP5_PCC_RED_B_OFF, mdp5_pcc_s3_15(ctm->matrix[2]));
+	mdp5_write(mdp5_kms, base + MDP5_PCC_GREEN_B_OFF, mdp5_pcc_s3_15(ctm->matrix[5]));
+	mdp5_write(mdp5_kms, base + MDP5_PCC_BLUE_B_OFF, mdp5_pcc_s3_15(ctm->matrix[8]));
+
+	mdp5_write(mdp5_kms, base + MDP5_PCC_OP_MODE, MDP5_PCC_OP_MODE_EN);
+	return mdp_ctl_flush_mask_dspp(mixer->dspp);
 }
 
 /* if file!=NULL, this is preclose potential cancel-flip path */
@@ -829,7 +939,7 @@ static void mdp5_crtc_atomic_flush(struct drm_crtc *crtc,
 	if (mdp5_cstate->cmd_mode)
 		request_pp_done_pending(crtc);
 
-	mdp5_crtc->flushed_mask = crtc_flush_all(crtc);
+	mdp5_crtc->flushed_mask = crtc_flush_all(crtc, mdp5_crtc_setup_pcc(crtc));
 
 	/* XXX are we leaking out state here? */
 	mdp5_crtc->vblank.irqmask = mdp5_cstate->vblank_irqmask;
@@ -1354,6 +1464,10 @@ struct drm_crtc *mdp5_crtc_init(struct drm_device *dev,
 		return ERR_PTR(ret);
 
 	drm_crtc_helper_add(crtc, &mdp5_crtc_helper_funcs);
+
+	if (mdp5_crtc_has_pcc_v1_7(get_kms(crtc)) &&
+	    id < mdp5_cfg_get_hw_config(get_kms(crtc)->cfg)->dspp.count)
+		drm_crtc_enable_color_mgmt(crtc, 0, true, 0);
 
 	return crtc;
 }
