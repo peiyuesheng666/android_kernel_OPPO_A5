@@ -1,0 +1,14 @@
+# Opt-in OPPO A5 PBAM00 (18031) Image size trim fragment for LK memory budget
+# (0x10080000 + image_size <= 0x13400000 = 51.50 MiB max).
+# Disables hardware blocks absent on SDM450 (Cortex-A53 ARMv8.0 / MDP5 / 14nm DSI).
+# CONFIG_KVM is not set
+# CONFIG_DRM_MSM_MDP4 is not set
+# CONFIG_DRM_MSM_DPU is not set
+# CONFIG_DRM_MSM_DP is not set
+# CONFIG_DRM_MSM_HDMI is not set
+# CONFIG_DRM_MSM_HDMI_HDCP is not set
+# CONFIG_DRM_MSM_DSI_28NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_20NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_28NM_8960_PHY is not set
+# CONFIG_DRM_MSM_DSI_10NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_7NM_PHY is not set
