@@ -107,7 +107,7 @@
 	};
 
 	sound: sound@c051000 {
-		compatible = "qcom,msm8916-qdsp6-sndcard";
+		compatible = "qcom,msm8953-qdsp6-sndcard";
 		reg = <0x0c051000 0x4>, <0x0c051004 0x4>;
 		reg-names = "mic-iomux", "spkr-iomux";
 		model = "oppo-pbam00";
@@ -120,7 +120,7 @@
 		widgets = "Speaker", "Speaker";
 		pin-switches = "Speaker";
 		audio-routing =
-			"Speaker Amp INL", "SPK_OUT",
+			"Speaker Amp INL", "LINEOUT_OUT",
 			"Speaker", "Speaker Amp OUTL",
 			"Headphone Jack", "HPH_L",
 			"Headphone Jack", "HPH_R",
