@@ -419,6 +419,7 @@ static irqreturn_t a5_state_irq(int irq, void *data)
 
 static enum power_supply_property a5_battery_props[] = {
 	POWER_SUPPLY_PROP_PRESENT, POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_HEALTH, POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW, POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_VOLTAGE_OCV, POWER_SUPPLY_PROP_CAPACITY,
@@ -426,6 +427,25 @@ static enum power_supply_property a5_battery_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL, POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CYCLE_COUNT, POWER_SUPPLY_PROP_MODEL_NAME,
 };
+
+static int a5_charge_type(const struct a5_qg *qg)
+{
+	if (!qg->present)
+		return POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
+	if (!qg->plugged)
+		return POWER_SUPPLY_CHARGE_TYPE_NONE;
+	switch (qg->raw_state & GENMASK(2, 0)) {
+	case 1:
+	case 2:
+		return POWER_SUPPLY_CHARGE_TYPE_TRICKLE;
+	case 3:
+		return POWER_SUPPLY_CHARGE_TYPE_FAST;
+	case 4:
+		return POWER_SUPPLY_CHARGE_TYPE_STANDARD;
+	default:
+		return POWER_SUPPLY_CHARGE_TYPE_NONE;
+	}
+}
 
 static int a5_battery_get(struct power_supply *psy, enum power_supply_property p,
 			  union power_supply_propval *v)
@@ -441,6 +461,7 @@ static int a5_battery_get(struct power_supply *psy, enum power_supply_property p
 	switch (p) {
 	case POWER_SUPPLY_PROP_PRESENT: v->intval = qg->present; break;
 	case POWER_SUPPLY_PROP_STATUS: v->intval = qg->status; break;
+	case POWER_SUPPLY_PROP_CHARGE_TYPE: v->intval = a5_charge_type(qg); break;
 	case POWER_SUPPLY_PROP_HEALTH: v->intval = qg->health; break;
 	case POWER_SUPPLY_PROP_TECHNOLOGY: v->intval = POWER_SUPPLY_TECHNOLOGY_LION; break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW: v->intval = qg->voltage; break;
