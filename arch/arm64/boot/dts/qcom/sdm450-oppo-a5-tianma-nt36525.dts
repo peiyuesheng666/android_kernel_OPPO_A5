@@ -78,6 +78,22 @@
 	vsync-active = <0>;
 };
 
+/* BLSP1 QUP2 (0x78b6000) hosts the external KTD3136 backlight IC (0x36). */
+&i2c_2 {
+	status = "okay";
+	clock-frequency = <400000>;
+	/* Use QUP PIO until BLSP BAM DMA is enabled and validated. */
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+
+	ktd3136: backlight@36 {
+		compatible = "oppo,a5-ktd3136";
+		reg = <0x36>;
+		enable-gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;
+		panel = <&a5_incell_panel>;
+	};
+};
+
 /* BLSP1 QUP3 (0x78b7000) is muxed between I2C3 (S6D7AT0) and SPI3 (NT36525). */
 &i2c_3 {
 	status = "disabled";
