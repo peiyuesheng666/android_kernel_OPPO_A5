@@ -1,0 +1,8 @@
+# Opt-in OPPO A5 PBAM00 (18031) QDSP6 + WCD audio bring-up fragment.
+# Applied on top of oppo_a5_ack.fragment (+ oppo_a5_subsystems.fragment).
+CONFIG_SND_SOC_QCOM=y
+CONFIG_SND_SOC_QDSP6=y
+CONFIG_SND_SOC_APQ8016_SBC=y
+CONFIG_SND_SOC_MSM8916_WCD_ANALOG=y
+CONFIG_SND_SOC_MSM8916_WCD_DIGITAL=y
+CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
