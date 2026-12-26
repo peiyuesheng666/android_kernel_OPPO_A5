@@ -1,0 +1,8 @@
+# Opt-in PBAM00 (18031) MPSS (modem/QRTR) and LPASS (ADSP/APR) remoteproc
+# bring-up fragment. Applied on top of oppo_a5_ack.fragment (+ lk_probe).
+CONFIG_QRTR=y
+CONFIG_QRTR_SMD=y
+CONFIG_QCOM_SYSMON=y
+CONFIG_QCOM_Q6V5_MSS=y
+CONFIG_QCOM_Q6V5_PAS=y
+CONFIG_QCOM_APR=y

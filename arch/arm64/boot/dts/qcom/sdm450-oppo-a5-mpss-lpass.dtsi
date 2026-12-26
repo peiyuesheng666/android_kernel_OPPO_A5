@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Opt-in OPPO A5 PBAM00 (18031) MPSS (modem/QRTR) and LPASS (ADSP/APR)
+ * remoteproc nodes.
+ *
+ * Verified against live PBAM00 (18031) 4.9 /proc/device-tree/reserved-memory:
+ *   - mpss_mem:    0x86c00000 / 0x6a00000 (106 MiB, msm8953.dtsi)
+ *   - mba_mem:     0x92000000 / 0x0100000 (1 MiB, msm8953.dtsi)
+ *   - adsp_fw_mem: 0x8d600000 / 0x1600000 (22 MiB, sdm450-oppo-a5.dts)
+ *
+ * MPSS auto_boot is false in qcom_q6v5_mss.c so userspace/probe scripts start
+ * it after mounting the modem firmware partition. LPASS/ADSP is the shared
+ * prerequisite for ASoC audio (APR/Q6AFE) and ADSP SSC sensors.
+ */
+
+&mpss {
+	pll-supply = <&pm8953_l7>;
+	firmware-name = "mba.mbn", "modem.mdt";
+	status = "okay";
+};
+
+&lpass {
+	firmware-name = "adsp.mdt";
+	status = "okay";
+};
