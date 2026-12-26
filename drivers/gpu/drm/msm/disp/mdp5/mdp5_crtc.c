@@ -41,6 +41,20 @@
 #define MDP5_PCC_GREEN_B_OFF		0x2c
 #define MDP5_PCC_BLUE_B_OFF		0x30
 
+/* DSPP GC (PGC) v1.7 register offsets relative to dspp.base[idx] (verified on msm8x53/sdm450) */
+#define MDP5_DSPP_GC_V1_7_OFF		0x17c0
+#define MDP5_GC_OP_MODE			0x00
+#define MDP5_GC_OP_MODE_EN		BIT(0)
+#define MDP5_GC_C0_OFF			0x04
+#define MDP5_GC_C0_INDEX_OFF		0x08
+#define MDP5_GC_C1_OFF			0x0c
+#define MDP5_GC_C1_INDEX_OFF		0x10
+#define MDP5_GC_C2_OFF			0x14
+#define MDP5_GC_C2_INDEX_OFF		0x18
+#define MDP5_GC_LUT_SWAP_OFF		0x1c
+#define MDP5_GAMMA_LUT_SIZE		1024
+#define MDP5_PGC_TBL_LEN		512
+
 struct mdp5_crtc {
 	struct drm_crtc base;
 	int id;
@@ -187,6 +201,42 @@ static u32 mdp5_pcc_s3_15(u64 val)
 	return (u32)mag;
 }
 
+static void mdp5_crtc_setup_gc(struct mdp5_kms *mdp5_kms,
+			       struct drm_crtc_state *state, u32 dspp_base)
+{
+	u32 base = dspp_base + MDP5_DSPP_GC_V1_7_OFF;
+	struct drm_color_lut *lut;
+	int i;
+
+	if (!state->gamma_lut ||
+	    state->gamma_lut->length < MDP5_GAMMA_LUT_SIZE * sizeof(*lut)) {
+		mdp5_write(mdp5_kms, base + MDP5_GC_OP_MODE, 0);
+		return;
+	}
+
+	lut = (struct drm_color_lut *)state->gamma_lut->data;
+	mdp5_write(mdp5_kms, base + MDP5_GC_C0_INDEX_OFF, 0);
+	mdp5_write(mdp5_kms, base + MDP5_GC_C1_INDEX_OFF, 0);
+	mdp5_write(mdp5_kms, base + MDP5_GC_C2_INDEX_OFF, 0);
+
+	/* Pack 1024 10-bit entries into 512 32-bit writes per channel (C0=G, C1=B, C2=R). */
+	for (i = 0; i < MDP5_PGC_TBL_LEN; i++) {
+		u32 c0 = drm_color_lut_extract(lut[i * 2].green, 10) |
+			 (drm_color_lut_extract(lut[i * 2 + 1].green, 10) << 16);
+		u32 c1 = drm_color_lut_extract(lut[i * 2].blue, 10) |
+			 (drm_color_lut_extract(lut[i * 2 + 1].blue, 10) << 16);
+		u32 c2 = drm_color_lut_extract(lut[i * 2].red, 10) |
+			 (drm_color_lut_extract(lut[i * 2 + 1].red, 10) << 16);
+
+		mdp5_write(mdp5_kms, base + MDP5_GC_C0_OFF, c0);
+		mdp5_write(mdp5_kms, base + MDP5_GC_C1_OFF, c1);
+		mdp5_write(mdp5_kms, base + MDP5_GC_C2_OFF, c2);
+	}
+
+	mdp5_write(mdp5_kms, base + MDP5_GC_LUT_SWAP_OFF, BIT(0));
+	mdp5_write(mdp5_kms, base + MDP5_GC_OP_MODE, MDP5_GC_OP_MODE_EN);
+}
+
 static u32 mdp5_crtc_setup_pcc(struct drm_crtc *crtc)
 {
 	struct mdp5_crtc_state *mdp5_cstate = to_mdp5_crtc_state(crtc->state);
@@ -194,7 +244,7 @@ static u32 mdp5_crtc_setup_pcc(struct drm_crtc *crtc)
 	const struct mdp5_cfg_hw *hw_cfg;
 	struct mdp5_hw_mixer *mixer;
 	struct drm_color_ctm *ctm;
-	u32 base;
+	u32 dspp_base, base;
 
 	if (!crtc->state->active || !mdp5_crtc_has_pcc_v1_7(mdp5_kms))
 		return 0;
@@ -208,11 +258,13 @@ static u32 mdp5_crtc_setup_pcc(struct drm_crtc *crtc)
 	if (!mixer || mixer->dspp < 0 || mixer->dspp >= hw_cfg->dspp.count)
 		return 0;
 
-	base = hw_cfg->dspp.base[mixer->dspp];
-	if (!base)
+	dspp_base = hw_cfg->dspp.base[mixer->dspp];
+	if (!dspp_base)
 		return 0;
-	base += MDP5_DSPP_PCC_V1_7_OFF;
 
+	mdp5_crtc_setup_gc(mdp5_kms, crtc->state, dspp_base);
+
+	base = dspp_base + MDP5_DSPP_PCC_V1_7_OFF;
 	if (!crtc->state->ctm) {
 		mdp5_write(mdp5_kms, base + MDP5_PCC_OP_MODE, 0);
 		return mdp_ctl_flush_mask_dspp(mixer->dspp);
@@ -1467,7 +1519,7 @@ struct drm_crtc *mdp5_crtc_init(struct drm_device *dev,
 
 	if (mdp5_crtc_has_pcc_v1_7(get_kms(crtc)) &&
 	    id < mdp5_cfg_get_hw_config(get_kms(crtc)->cfg)->dspp.count)
-		drm_crtc_enable_color_mgmt(crtc, 0, true, 0);
+		drm_crtc_enable_color_mgmt(crtc, 0, true, MDP5_GAMMA_LUT_SIZE);
 
 	return crtc;
 }
