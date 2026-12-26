@@ -8,6 +8,8 @@
  */
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
+#include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/io.h>
 #include <linux/mfd/syscon.h>
@@ -16,11 +18,38 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/sysfs.h>
 
 #define A5_MUX_MASK 0x71f
 #define A5_C0_AUX 0x401
 #define A5_C1_AUX 0x403
+#define A5_HFPLL_MUX 0x501
 #define A5_UPDATE BIT(0)
+
+#define A5_HFPLL_BASE 0x0b116000
+#define A5_HFPLL_SIZE 0x40
+#define A5_PLL_MODE 0x00
+#define A5_PLL_L_VAL 0x08
+#define A5_PLL_ALPHA_VAL 0x10
+#define A5_PLL_USER_CTL 0x18
+#define A5_PLL_CONFIG_CTL 0x20
+#define A5_PLL_CONFIG_CTL_U 0x24
+#define A5_PLL_STATUS 0x28
+#define A5_PLL_TEST_CTL 0x30
+#define A5_PLL_TEST_CTL_U 0x34
+
+#define A5_PLL_OUTCTRL BIT(0)
+#define A5_PLL_BYPASSNL BIT(1)
+#define A5_PLL_RESET_N BIT(2)
+#define A5_PLL_ALPHA_EN BIT(24)
+#define A5_PLL_LOCK_DET BIT(31)
+
+#define A5_HFPLL_EXPECTED_CFG 0x200d4828
+#define A5_HFPLL_EXPECTED_CFG_U 0x00000006
+#define A5_HFPLL_EXPECTED_TEST 0x1c000000
+#define A5_HFPLL_EXPECTED_TEST_U 0x00004000
+#define A5_HFPLL_L_652800 34
+#define A5_HFPLL_L_1036800 54
 
 /* CPU clock provider for the two PBAM00 cluster muxes already owned here.
  * GPLL0 remains fixed and voted by the boot handoff. CPR/CPU PLL support is
@@ -74,6 +103,9 @@ static int a5_aux_determine_rate(struct clk_hw *hw, struct clk_rate_request *req
 	return 0;
 }
 
+static DEFINE_MUTEX(a5_hfpll_lock);
+static bool a5_hfpll_active;
+
 static int a5_aux_set_rate(struct clk_hw *hw, unsigned long rate,
 			 unsigned long parent)
 {
@@ -81,26 +113,41 @@ static int a5_aux_set_rate(struct clk_hw *hw, unsigned long rate,
 	u32 cfg, cmd, target, value;
 	int ret;
 
-	if (clock->failed)
-		return -EIO;
-	if (parent < 799000000 || parent > 801000000)
-		return -EINVAL;
+	mutex_lock(&a5_hfpll_lock);
+	if (a5_hfpll_active) {
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+	if (clock->failed) {
+		ret = -EIO;
+		goto out_unlock;
+	}
+	if (parent < 799000000 || parent > 801000000) {
+		ret = -EINVAL;
+		goto out_unlock;
+	}
 	if (rate == parent)
 		target = A5_C0_AUX;
 	else if (rate == DIV_ROUND_CLOSEST(parent, 2))
 		target = A5_C1_AUX;
-	else
-		return -EINVAL;
+	else {
+		ret = -EINVAL;
+		goto out_unlock;
+	}
 	ret = a5_aux_read(clock, 0, &cmd);
 	if (ret)
-		return ret;
+		goto out_unlock;
 	ret = a5_aux_read(clock, 4, &cfg);
 	if (ret)
-		return ret;
-	if ((cmd & A5_UPDATE) || (cfg != A5_C0_AUX && cfg != A5_C1_AUX))
-		return -EBUSY;
-	if (cfg == target)
-		return 0;
+		goto out_unlock;
+	if ((cmd & A5_UPDATE) || (cfg != A5_C0_AUX && cfg != A5_C1_AUX)) {
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+	if (cfg == target) {
+		ret = 0;
+		goto out_unlock;
+	}
 
 	/* CCF serializes rate changes. The c1 page belongs to the mailbox;
 	 * keep using its syscon, touching only the cluster clock registers.
@@ -125,9 +172,11 @@ static int a5_aux_set_rate(struct clk_hw *hw, unsigned long rate,
 		clock->failed = true;
 		dev_err(clock->dev, "cluster%u clock update failed: %d\n",
 			clock->cluster1, ret);
-		return ret ?: -EIO;
+		ret = ret ?: -EIO;
 	}
-	return 0;
+out_unlock:
+	mutex_unlock(&a5_hfpll_lock);
+	return ret;
 }
 
 static const struct clk_ops a5_aux_ops = {
@@ -174,6 +223,224 @@ static int a5_aux_register(struct device *dev, void __iomem *c0, struct regmap *
 	}
 	return devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, provider);
 }
+
+struct a5_hfpll_state {
+	void __iomem *pll;
+	void __iomem *c0;
+	struct regmap *c1;
+	u32 active_khz;
+};
+
+static struct a5_hfpll_state a5_hfpll;
+
+static int a5_mux_switch(void __iomem *c0, struct regmap *c1,
+			 bool cluster1, u32 target)
+{
+	u32 cmd, value;
+	int ret;
+
+	if (cluster1) {
+		ret = regmap_read(c1, 0x50, &cmd);
+		if (ret)
+			return ret;
+		if (cmd & A5_UPDATE)
+			return -EBUSY;
+		ret = regmap_write(c1, 0x54, target);
+		if (!ret)
+			ret = regmap_update_bits(c1, 0x50, A5_UPDATE, A5_UPDATE);
+		if (!ret)
+			ret = regmap_read_poll_timeout(c1, 0x50, value,
+						       !(value & A5_UPDATE), 1, 1000);
+		if (!ret)
+			ret = regmap_read(c1, 0x54, &value);
+	} else {
+		cmd = readl(c0);
+		if (cmd & A5_UPDATE)
+			return -EBUSY;
+		writel(target, c0 + 4);
+		mb();
+		writel(cmd | A5_UPDATE, c0);
+		ret = readl_poll_timeout(c0, value, !(value & A5_UPDATE), 1, 1000);
+		value = readl(c0 + 4);
+	}
+	if (ret || value != target)
+		return ret ?: -EIO;
+	return 0;
+}
+
+static bool a5_hfpll_sig_ok(void __iomem *pll)
+{
+	return readl(pll + A5_PLL_CONFIG_CTL) == A5_HFPLL_EXPECTED_CFG &&
+	       readl(pll + A5_PLL_CONFIG_CTL_U) == A5_HFPLL_EXPECTED_CFG_U &&
+	       readl(pll + A5_PLL_TEST_CTL) == A5_HFPLL_EXPECTED_TEST &&
+	       readl(pll + A5_PLL_TEST_CTL_U) == A5_HFPLL_EXPECTED_TEST_U &&
+	       (readl(pll + A5_PLL_USER_CTL) & 0xf) == 0xf;
+}
+
+static int a5_hfpll_lock_at(void __iomem *pll, u32 l_val)
+{
+	u32 mode, user;
+	int ret;
+
+	/* Park-first invariant: caller must keep CPUs on GPLL0 before calling. */
+	writel(0, pll + A5_PLL_MODE);
+	mb();
+	writel(l_val, pll + A5_PLL_L_VAL);
+	writel(0, pll + A5_PLL_ALPHA_VAL);
+	user = readl(pll + A5_PLL_USER_CTL);
+	writel(user & ~A5_PLL_ALPHA_EN, pll + A5_PLL_USER_CTL);
+	mb();
+
+	writel(A5_PLL_BYPASSNL, pll + A5_PLL_MODE);
+	mb();
+	udelay(5);
+	writel(A5_PLL_BYPASSNL | A5_PLL_RESET_N, pll + A5_PLL_MODE);
+	ret = readl_poll_timeout(pll + A5_PLL_MODE, mode,
+				 mode & A5_PLL_LOCK_DET, 1, 500);
+	if (ret) {
+		writel(0, pll + A5_PLL_MODE);
+		return ret;
+	}
+	return 0;
+}
+
+static int a5_hfpll_park_aux(struct a5_hfpll_state *st)
+{
+	int ret0, ret1;
+
+	ret0 = a5_mux_switch(st->c0, st->c1, false, A5_C0_AUX);
+	ret1 = a5_mux_switch(st->c0, st->c1, true, A5_C1_AUX);
+	if (ret0 || ret1)
+		return ret0 ?: ret1;
+	writel(0, st->pll + A5_PLL_MODE);
+	mb();
+	st->active_khz = 0;
+	a5_hfpll_active = false;
+	return 0;
+}
+
+static ssize_t hfpll_khz_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct a5_hfpll_state *st = &a5_hfpll;
+	u32 c0_cfg, c1_cfg = 0;
+	ssize_t n;
+
+	mutex_lock(&a5_hfpll_lock);
+	if (!st->pll) {
+		mutex_unlock(&a5_hfpll_lock);
+		return -ENODEV;
+	}
+	c0_cfg = readl(st->c0 + 4);
+	regmap_read(st->c1, 0x54, &c1_cfg);
+	n = sysfs_emit(buf,
+		"active_khz=%u mode=%08x l=%08x alpha=%08x user=%08x "
+		"cfg=%08x cfg_u=%08x sts=%08x test=%08x test_u=%08x "
+		"c0_cfg=%08x c1_cfg=%08x\n",
+		st->active_khz,
+		readl(st->pll + A5_PLL_MODE),
+		readl(st->pll + A5_PLL_L_VAL),
+		readl(st->pll + A5_PLL_ALPHA_VAL),
+		readl(st->pll + A5_PLL_USER_CTL),
+		readl(st->pll + A5_PLL_CONFIG_CTL),
+		readl(st->pll + A5_PLL_CONFIG_CTL_U),
+		readl(st->pll + A5_PLL_STATUS),
+		readl(st->pll + A5_PLL_TEST_CTL),
+		readl(st->pll + A5_PLL_TEST_CTL_U),
+		c0_cfg, c1_cfg);
+	mutex_unlock(&a5_hfpll_lock);
+	return n;
+}
+
+static ssize_t hfpll_khz_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct a5_hfpll_state *st = &a5_hfpll;
+	u32 l_val = 0, khz = 0;
+	bool lock_only = false;
+	int ret;
+
+	if (sysfs_streq(buf, "0")) {
+		khz = 0;
+	} else if (sysfs_streq(buf, "lock652")) {
+		l_val = A5_HFPLL_L_652800;
+		lock_only = true;
+	} else if (sysfs_streq(buf, "lock1036")) {
+		l_val = A5_HFPLL_L_1036800;
+		lock_only = true;
+	} else if (sysfs_streq(buf, "652800")) {
+		l_val = A5_HFPLL_L_652800;
+		khz = 652800;
+	} else if (sysfs_streq(buf, "1036800")) {
+		l_val = A5_HFPLL_L_1036800;
+		khz = 1036800;
+	} else {
+		return -EINVAL;
+	}
+
+	mutex_lock(&a5_hfpll_lock);
+	if (!st->pll) {
+		mutex_unlock(&a5_hfpll_lock);
+		return -ENODEV;
+	}
+	if (!a5_hfpll_sig_ok(st->pll)) {
+		dev_err(dev, "PBAM00_HFPLL: unexpected PLL signature, refusing write\n");
+		mutex_unlock(&a5_hfpll_lock);
+		return -EINVAL;
+	}
+
+	/* Always park both clusters on GPLL0 before touching the PLL. */
+	ret = a5_hfpll_park_aux(st);
+	if (ret) {
+		dev_err(dev, "PBAM00_HFPLL: failed to park on GPLL0: %d\n", ret);
+		mutex_unlock(&a5_hfpll_lock);
+		return ret;
+	}
+	if (!l_val) {
+		mutex_unlock(&a5_hfpll_lock);
+		return count;
+	}
+
+	ret = a5_hfpll_lock_at(st->pll, l_val);
+	if (ret) {
+		dev_err(dev, "PBAM00_HFPLL: PLL lock failed for L=%u: %d\n", l_val, ret);
+		mutex_unlock(&a5_hfpll_lock);
+		return ret;
+	}
+	if (lock_only) {
+		dev_info(dev, "PBAM00_HFPLL: locked L=%u (no mux switch)\n", l_val);
+		mutex_unlock(&a5_hfpll_lock);
+		return count;
+	}
+
+	writel(A5_PLL_OUTCTRL | A5_PLL_BYPASSNL | A5_PLL_RESET_N,
+	       st->pll + A5_PLL_MODE);
+	mb();
+
+	ret = a5_mux_switch(st->c0, st->c1, false, A5_HFPLL_MUX);
+	if (ret) {
+		dev_err(dev, "PBAM00_HFPLL: c0 switch failed: %d\n", ret);
+		a5_hfpll_park_aux(st);
+		mutex_unlock(&a5_hfpll_lock);
+		return ret;
+	}
+	ret = a5_mux_switch(st->c0, st->c1, true, A5_HFPLL_MUX);
+	if (ret) {
+		dev_err(dev, "PBAM00_HFPLL: c1 switch failed: %d\n", ret);
+		a5_hfpll_park_aux(st);
+		mutex_unlock(&a5_hfpll_lock);
+		return ret;
+	}
+
+	st->active_khz = khz;
+	a5_hfpll_active = true;
+	dev_info(dev, "PBAM00_HFPLL: active %u kHz (L=%u, mux=0x%x, voltage untouched)\n",
+		 khz, l_val, A5_HFPLL_MUX);
+	mutex_unlock(&a5_hfpll_lock);
+	return count;
+}
+static DEVICE_ATTR_RW(hfpll_khz);
 
 static int a5_cpu_boot_clock_probe(struct platform_device *pdev)
 {
@@ -259,7 +526,18 @@ static int a5_cpu_boot_clock_probe(struct platform_device *pdev)
         return ret;
     dev_info(dev, "PBAM00_CPU_BOOT_CLOCK: c0=%08x c1=%08x branch=%08x aux=%lu rate=400000000; source vote retained\n",
             readl(c0 + 4), A5_C1_AUX, branch, clk_get_rate(aux));
-	return a5_aux_register(dev, c0, c1);
+	ret = a5_aux_register(dev, c0, c1);
+	if (ret)
+		return ret;
+	a5_hfpll.pll = devm_ioremap(dev, A5_HFPLL_BASE, A5_HFPLL_SIZE);
+	if (a5_hfpll.pll) {
+		a5_hfpll.c0 = c0;
+		a5_hfpll.c1 = c1;
+		ret = device_create_file(dev, &dev_attr_hfpll_khz);
+		if (ret)
+			dev_warn(dev, "PBAM00_HFPLL: sysfs create failed: %d\n", ret);
+	}
+	return 0;
 }
 
 static const struct of_device_id a5_cpu_boot_clock_of_match[] = {
